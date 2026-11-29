@@ -2,13 +2,26 @@
 
   <PropertyGroup>
     <!--
-      This is a meta package: its payload is the generated runtime.json, not
-      an assembly. NuGet still refuses to create an empty .snupkg (NU5017),
-      so build output is enabled just far enough for the symbol package to
-      exist; StripBuildOutputFromPackage removes it from the .nupkg again.
+      这是元包：载荷是生成的 runtime.json（按 RID 把 OBSharp.Interop.Qt 解析到
+      OBSharp.Interop.Qt.runtime.<rid>），不是程序集。真正的绑定程序集与原生库由
+      OBSharp.Interop.Qt.runtime.<rid> 提供。
+      NuGet 不允许空的 .snupkg（NU5017），所以编译输出照常生成，再由下面的
+      StripBuildOutputFromPackage 从 .nupkg 里剥离掉——包因此仍然只有 runtime.json。
     -->
     <IncludeBuildOutput>true</IncludeBuildOutput>
-    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <CreatePackageWithoutBuildOutput>false</CreatePackageWithoutBuildOutput>
+
+    <!--
+      原生共享库的名字（与根目录 cmake/code-gen.cmake 的 _obsharp_native_name
+      及 LibraryImport 的库名一致；Windows 上是 <名字>.dll）。
+      runtime.json 里除了 OBSharp.Interop.Qt → OBSharp.Interop.Qt.runtime.<rid> 的
+      包解析，还要把该库名指到 runtime 包 runtimes/<rid>/native/ 下的产物，
+      否则消费方只按包解析拿到程序集，原生库仍然找不到。
+    -->
+    <ObSharpNativeLibraryName>obsharp-qt-shim</ObSharpNativeLibraryName>
+
+    <!-- 生成代码里故意存在的重复成员诊断（见 runtime 项目说明），元包也会继承。 -->
+    <NoWarn>$(NoWarn);NU5128;CS0102;CS0114;CS0465;CS0108;CS1591</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,6 +37,7 @@
       <TemplateFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <Version ParameterType="System.String" Required="true" />
       <OutputDirectory ParameterType="System.String" Required="true" />
+      <NativeLibraryName ParameterType="System.String" Required="true" />
       <GeneratedFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
     </ParameterGroup>
 
@@ -48,6 +62,7 @@
 
             var content = File.ReadAllText(sourcePath);
             content = content.Replace("{{VERSION}}", Version);
+            content = content.Replace("{{NATIVE_LIBRARY_NAME}}", NativeLibraryName);
 
             File.WriteAllText(outputPath, content);
 
@@ -70,6 +85,7 @@
     <GenerateRuntimeJson
       TemplateFiles="@(RuntimeJsonTemplate)"
       Version="$(Version)"
+      NativeLibraryName="$(ObSharpNativeLibraryName)"
       OutputDirectory="$(IntermediateOutputPath)">
 
       <Output TaskParameter="GeneratedFiles"

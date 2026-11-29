@@ -3,31 +3,49 @@
     "win-x64": {
       "OBSharp.Interop.Qt": {
         "OBSharp.Interop.Qt.runtime.win-x64": "{{VERSION}}"
+      },
+      "native": {
+        "{{NATIVE_LIBRARY_NAME}}": "{{NATIVE_LIBRARY_NAME}}"
       }
     },
     "win-arm64": {
       "OBSharp.Interop.Qt": {
         "OBSharp.Interop.Qt.runtime.win-arm64": "{{VERSION}}"
+      },
+      "native": {
+        "{{NATIVE_LIBRARY_NAME}}": "{{NATIVE_LIBRARY_NAME}}"
       }
     },
     "linux-x64": {
       "OBSharp.Interop.Qt": {
         "OBSharp.Interop.Qt.runtime.linux-x64": "{{VERSION}}"
+      },
+      "native": {
+        "{{NATIVE_LIBRARY_NAME}}": "{{NATIVE_LIBRARY_NAME}}"
       }
     },
     "linux-arm64": {
       "OBSharp.Interop.Qt": {
         "OBSharp.Interop.Qt.runtime.linux-arm64": "{{VERSION}}"
+      },
+      "native": {
+        "{{NATIVE_LIBRARY_NAME}}": "{{NATIVE_LIBRARY_NAME}}"
       }
     },
     "osx-x64": {
       "OBSharp.Interop.Qt": {
         "OBSharp.Interop.Qt.runtime.osx-x64": "{{VERSION}}"
+      },
+      "native": {
+        "{{NATIVE_LIBRARY_NAME}}": "{{NATIVE_LIBRARY_NAME}}"
       }
     },
     "osx-arm64": {
       "OBSharp.Interop.Qt": {
         "OBSharp.Interop.Qt.runtime.osx-arm64": "{{VERSION}}"
+      },
+      "native": {
+        "{{NATIVE_LIBRARY_NAME}}": "{{NATIVE_LIBRARY_NAME}}"
       }
     }
   }

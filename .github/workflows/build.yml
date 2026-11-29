@@ -176,7 +176,7 @@ jobs:
         run: cmake --build --preset ${{ matrix.rid }}-release
 
       - name: 准备复制文件
-        run: cmake --install artifacts/obj/OBSharp.Interop.Qt.Native/${{ matrix.rid }} --config Release
+        run: cmake --install artifacts/obj/OBSharp.Interop.Qt.runtime/${{ matrix.rid }} --config Release
 
       - name: 还原托管程序集
         run: dotnet restore --graph --artifacts-path artifacts --runtime ${{ matrix.rid }}

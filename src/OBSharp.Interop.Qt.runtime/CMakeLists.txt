@@ -1,6 +1,6 @@
 if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/Generated/generated-modules.cmake")
     message(FATAL_ERROR
-        "Missing generated Qt sources. Run scripts/Invoke-SourceGenerator.ps1 before configuring.")
+        "Missing generated Qt sources. Run CMake configure from the project root first.")
 endif()
 
 option(OBSHARP_NATIVE_PRECOMPILE_HEADERS
@@ -70,29 +70,38 @@ file(GLOB OBSHARP_QT_GENERATED_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/Generated/*.hpp"
 )
 
-# 清单只负责建库（源文件、include 目录与 OUTPUT_NAME）；库名由清单自己写在
-# <目标名大写、非字母数字替换为下划线>_LIBRARIES 里，这里按清单声明的顺序
-# 统一补上 Qt 依赖、编译选项与预编译头。不硬编码库名：导出数超过 65535 时
-# 生成器会拆出 `<目标名>.<序号>` 之类的后续库，名字随清单内容变化。
+# 清单只负责建库（源文件、include 目录与 OUTPUT_NAME），并把目标名写进
+# set(<目标名转大写>_LIBRARIES)；这里按清单声明的顺序统一补上 Qt 依赖、编译选项与
+# 预编译头。不硬编码库名：导出数超过 65535 时生成器会拆出 `<目标名>.<序号>` 之类的
+# 后续库，名字随清单内容变化，因此变量名也由 code-gen 按同一个规则算出来传进来。
+#
+# 产物名（OUTPUT_NAME）由生成器按 --native-name 写进清单，它同时是 C# 侧
+# LibraryImport 的库名；本文件不设置 OUTPUT_NAME，只校验前后一致（见下）。
 include("${OBSHARP_NATIVE_MANIFEST}")
 
 set(OBSHARP_NATIVE_LIBRARIES
-    ${OBSHARP_INTEROP_QT_NATIVE_LIBRARIES})
-
-foreach(library IN LISTS OBSHARP_NATIVE_LIBRARIES)
-    if(NOT TARGET "${library}")
-        message(FATAL_ERROR
-            "Native library ${library} listed in ${OBSHARP_NATIVE_MANIFEST} "
-            "is not a CMake target")
-    endif()
-endforeach()
+    ${${OBSHARP_NATIVE_LIBRARIES_VARIABLE}})
 
 if(NOT OBSHARP_NATIVE_LIBRARIES)
     message(FATAL_ERROR
-        "No native libraries defined by ${OBSHARP_NATIVE_MANIFEST}")
+        "No native libraries defined by ${OBSHARP_NATIVE_MANIFEST} "
+        "(${OBSHARP_NATIVE_LIBRARIES_VARIABLE} is empty)")
 endif()
 
 foreach(library IN LISTS OBSHARP_NATIVE_LIBRARIES)
+    # 清单写出的 OUTPUT_NAME 就是该库的产物文件名（Windows 上是 <名字>.dll），
+    # 也正是 C# 侧 LibraryImport 用的库名。生成器的 --native-name 同时决定目标名与产物名，
+    # 这里只校验「清单与 code-gen、托管侧」三处用的是同一个名字，不自行覆盖：
+    #   多库拆分时后续目标形如 <名字>.<序号>。
+    get_target_property(library_output_name ${library} OUTPUT_NAME)
+    if(NOT "${library_output_name}" STREQUAL "${OBSHARP_NATIVE_NAME}" AND
+       NOT "${library_output_name}" MATCHES "^${OBSHARP_NATIVE_NAME}\\.[0-9]+$")
+        message(FATAL_ERROR
+            "Native library ${library} outputs \"${library_output_name}\", "
+            "which does not match native name \"${OBSHARP_NATIVE_NAME}\". "
+            "Regenerate the Qt bindings from the project root before building.")
+    endif()
+
     target_compile_features(${library} PRIVATE cxx_std_20)
     target_sources(${library} PRIVATE ${OBSHARP_QT_GENERATED_HEADERS})
     set_target_properties(${library} PROPERTIES

@@ -1,6 +1,4 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
 
 namespace OBSharp.Interop.Qt;
 
@@ -14,18 +12,12 @@ namespace OBSharp.Interop.Qt;
 /// 所以设置文本时用 <see cref="CreateUtf8"/> 即可，不需要先搭一个 <c>QString</c> 对象。</item>
 /// <item><c>QFlags&lt;T&gt;</c> 形参在 C 侧一律是 <c>int32_t</c>，直接传整数：原生侧就地构造
 /// <c>QFlags&lt;T&gt;(value)</c>，不存在任何指针解引用，因此也不会因“没法安全构造 QFlags”而崩溃。</item>
-/// <item><c>qt_shim_disconnect</c> 原生侧有导出，生成器没给它生成门面，这里补一个声明。</item>
+/// <item>信号连接已由生成器生成为 <see cref="QtShimConnection"/> 句柄（<c>ConnectXxx(Action)</c>），
+/// 断开与上下文回收都在 <c>ReleaseHandle</c> 里，托管侧无需再补 <c>qt_shim_disconnect</c> 声明。</item>
 /// </list>
 /// </remarks>
-public static unsafe partial class QtNative
+public static partial class QtNative
 {
-    /// <summary>
-    /// 生成器没有为 <c>qt_shim_disconnect</c> 产出托管声明，这里补一个。
-    /// </summary>
-    [LibraryImport("OBSharp.Interop.Qt.Native")]
-    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial void qt_shim_disconnect(QtShimConnection* handle);
-
     /// <summary>
     /// 构造承载 <paramref name="text"/> 的 <c>QString</c> 句柄。
     /// </summary>
@@ -91,10 +83,13 @@ public static unsafe partial class QtNative
     /// <summary>
     /// 断开并释放一条信号连接。
     /// </summary>
-    /// <param name="connection">由 <c>*ConnectXxx</c> 返回的指针。</param>
-    public static void Disconnect(QtShimConnection* connection)
+    /// <param name="connection">由 <c>ConnectXxx</c> 返回的连接句柄。</param>
+    /// <remarks>
+    /// 等同 <see cref="SafeHandle.Dispose()"/>：生成器把断开与上下文回收都写进
+    /// <see cref="QtShimConnection"/> 的 <c>ReleaseHandle</c>，这里只是给调用方一个好读的名字。
+    /// </remarks>
+    public static void Disconnect(QtShimConnection? connection)
     {
-        if (connection is not null)
-            qt_shim_disconnect(connection);
+        connection?.Dispose();
     }
 }

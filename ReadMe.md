@@ -31,12 +31,27 @@
 
 ```pwsh
 dotnet tool restore
-cmake --preset <平台预设>
-cmake --build --preset <平台预设>-release
-dotnet build --artifacts-path artifacts
+cmake --preset <平台预设>                    # 生成 C# 绑定与 C++ shim
+cmake --build --preset <平台预设>-release    # 编译原生库
+cmake --install artifacts/obj/OBSharp.Interop.Qt.runtime/<平台预设> --config Release
+dotnet build --artifacts-path artifacts --runtime <平台预设>
 ```
 
 可用的平台预设见 `CMakePresets.json`，当前为 `win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。
+
+## 项目结构
+
+| 路径 | 内容 |
+| :--- | :--- |
+| `src/OBSharp.Interop.Qt` | 元包：只有按 RID 指向各 `OBSharp.Interop.Qt.runtime.<rid>` 的 `runtime.json` |
+| `src/OBSharp.Interop.Qt.runtime` | 托管绑定程序集 `OBSharp.Interop.Qt.dll`、原生库的 CMake 项目与打好的原生库（`runtimes/<rid>/native/`） |
+| `src/OBSharp.Interop.Qt.runtime/Generated` | 生成器产物：C++ shim 源码、PCH、CMake 清单，以及 `type_define`、`native_method`、`managed_method`、`constant` 四个阶段的 C# 绑定 |
+| `cmake/code-gen.cmake` | 调用生成器：`qt` 子命令、模块与头文件列表、四阶段输出目录、clang 参数 |
+
+原生共享库的名字由 `--native-name` 决定（`obsharp-qt-shim`，Windows 上是
+`obsharp-qt-shim.dll`），`LibraryImport` 用的库名与它一致。
+`runtime.json` 除了按 RID 指向 runtime 包以外，也把该库名指到 runtime 包
+`runtimes/<rid>/native/` 下的产物，消费方因此既能拿到程序集，也能加载原生库。
 
 ## 状态
 
