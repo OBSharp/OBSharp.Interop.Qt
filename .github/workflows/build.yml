@@ -211,6 +211,9 @@ jobs:
           merge-multiple: true
           path: artifacts/package/release/
 
+      - name: 生成元包
+        run: dotnet pack ./src/OBSharp.Interop.Qt/ --graph --artifacts-path artifacts --configuration Release
+
       - name: 生成校验和
         run: |
           $Algorithm = 'SHA256'
@@ -227,9 +230,6 @@ jobs:
 
               "| $Name | $Hash |" >> $env:GITHUB_STEP_SUMMARY
             }
-
-      - name: 生成元包
-        run: dotnet pack ./src/OBSharp.Interop.Qt/ --graph --artifacts-path artifacts --configuration Release
 
       - name: 收集 NuGet 包
         uses: actions/upload-artifact@v7
