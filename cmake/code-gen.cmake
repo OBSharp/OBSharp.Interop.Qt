@@ -498,8 +498,7 @@ set(_obsharp_generator_argument_lines
   "--native-method-output ${_obsharp_native_method_output}"
   "--managed-method-output ${_obsharp_managed_method_output}"
   "--constant-output ${_obsharp_constant_output}"
-  "--return-string-marshaller OBSharp.Interop.Qt.NoFreeUTF8StringMarshaller"
-  "--nullable-handle-marshaller OBSharp.Interop.Qt.NullableSafeHandleMarshaller")
+  "--return-string-marshaller OBSharp.Interop.Qt.NoFreeUTF8StringMarshaller")
 
 # -----------------------------------------------------------------------------
 # 响应文件
