@@ -70,6 +70,12 @@ file(GLOB OBSHARP_QT_GENERATED_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/Generated/*.hpp"
 )
 
+# 手写的原生扩展：生成器只产出导出表，像 QString<->string 这类跨边界复制需要
+# 补几个导出。它们与 shim 源文件一起编译进同一个库，因此必须能拿到 Generated/
+# 里的 shim 头文件（句柄声明）与转换头。
+set(OBSHARP_NATIVE_EXTRA_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/QStringUtf16Bridge.cpp")
+
 # 清单只负责建库（源文件、include 目录与 OUTPUT_NAME），并把目标名写进
 # set(<目标名转大写>_LIBRARIES)；这里按清单声明的顺序统一补上 Qt 依赖、编译选项与
 # 预编译头。不硬编码库名：导出数超过 65535 时生成器会拆出 `<目标名>.<序号>` 之类的
@@ -104,6 +110,9 @@ foreach(library IN LISTS OBSHARP_NATIVE_LIBRARIES)
 
     target_compile_features(${library} PRIVATE cxx_std_20)
     target_sources(${library} PRIVATE ${OBSHARP_QT_GENERATED_HEADERS})
+    target_sources(${library} PRIVATE ${OBSHARP_NATIVE_EXTRA_SOURCES})
+    target_include_directories(${library} PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/Generated")
     set_target_properties(${library} PROPERTIES
         CXX_EXTENSIONS OFF
     )
