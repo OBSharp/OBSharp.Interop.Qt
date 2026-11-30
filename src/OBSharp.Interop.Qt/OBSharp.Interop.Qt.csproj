@@ -1,114 +1,56 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!--
-      这是元包：载荷是生成的 runtime.json（按 RID 把 OBSharp.Interop.Qt 解析到
-      OBSharp.Interop.Qt.runtime.<rid>），不是程序集。真正的绑定程序集与原生库由
-      OBSharp.Interop.Qt.runtime.<rid> 提供。
-      NuGet 不允许空的 .snupkg（NU5017），所以编译输出照常生成，再由下面的
-      StripBuildOutputFromPackage 从 .nupkg 里剥离掉——包因此仍然只有 runtime.json。
-    -->
-    <IncludeBuildOutput>true</IncludeBuildOutput>
-    <CreatePackageWithoutBuildOutput>false</CreatePackageWithoutBuildOutput>
+    <IncludeBuildOutput>False</IncludeBuildOutput>
+    <IncludeSymbols>False</IncludeSymbols>
+    <IncludeSource>False</IncludeSource>
+    <IncludeContentInPack>True</IncludeContentInPack>
 
-    <!--
-      原生共享库的名字（与根目录 cmake/code-gen.cmake 的 _obsharp_native_name
-      及 LibraryImport 的库名一致；Windows 上是 <名字>.dll）。
-      runtime.json 里除了 OBSharp.Interop.Qt → OBSharp.Interop.Qt.runtime.<rid> 的
-      包解析，还要把该库名指到 runtime 包 runtimes/<rid>/native/ 下的产物，
-      否则消费方只按包解析拿到程序集，原生库仍然找不到。
-    -->
-    <ObSharpNativeLibraryName>obsharp-qt-shim</ObSharpNativeLibraryName>
-
-    <!-- 生成代码里故意存在的重复成员诊断（见 runtime 项目说明），元包也会继承。 -->
-    <NoWarn>$(NoWarn);NU5128;CS0102;CS0114;CS0465;CS0108;CS1591</NoWarn>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <RuntimeJsonTemplate Include="runtime.json.template" />
+    <SupportedRuntimeIdentifier Include="win-x64" />
+    <SupportedRuntimeIdentifier Include="win-arm64" />
+    <SupportedRuntimeIdentifier Include="linux-x64" />
+    <SupportedRuntimeIdentifier Include="linux-arm64" />
+    <SupportedRuntimeIdentifier Include="osx-x64" />
+    <SupportedRuntimeIdentifier Include="osx-arm64" />
   </ItemGroup>
-
-  <UsingTask
-    TaskName="GenerateRuntimeJson"
-    TaskFactory="RoslynCodeTaskFactory"
-    AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
-
-    <ParameterGroup>
-      <TemplateFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
-      <Version ParameterType="System.String" Required="true" />
-      <OutputDirectory ParameterType="System.String" Required="true" />
-      <NativeLibraryName ParameterType="System.String" Required="true" />
-      <GeneratedFiles ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
-    </ParameterGroup>
-
-    <Task>
-      <Using Namespace="System" />
-      <Using Namespace="System.IO" />
-      <Using Namespace="System.Collections.Generic" />
-      <Using Namespace="Microsoft.Build.Framework" />
-      <Using Namespace="Microsoft.Build.Utilities" />
-
-      <Code Type="Fragment" Language="cs">
-        var generatedFiles = new List&lt;ITaskItem&gt;();
-
-        Directory.CreateDirectory(OutputDirectory);
-
-        foreach (var template in TemplateFiles)
-        {
-            var sourcePath = template.GetMetadata("FullPath");
-
-            var fileName = Path.GetFileNameWithoutExtension(sourcePath);
-            var outputPath = Path.Combine(OutputDirectory, fileName);
-
-            var content = File.ReadAllText(sourcePath);
-            content = content.Replace("{{VERSION}}", Version);
-            content = content.Replace("{{NATIVE_LIBRARY_NAME}}", NativeLibraryName);
-
-            File.WriteAllText(outputPath, content);
-
-            generatedFiles.Add(new TaskItem(outputPath));
-        }
-
-        GeneratedFiles = generatedFiles.ToArray();
-      </Code>
-    </Task>
-
-  </UsingTask>
 
   <!--
     Run before NuGet collects @(None) into @(_PackageFiles), otherwise the
     generated runtime.json is too late and NU5017 is raised.
   -->
-  <Target Name="GenerateRuntimeJson"
-          BeforeTargets="_GetPackageFiles">
-
-    <GenerateRuntimeJson
-      TemplateFiles="@(RuntimeJsonTemplate)"
-      Version="$(Version)"
-      NativeLibraryName="$(ObSharpNativeLibraryName)"
-      OutputDirectory="$(IntermediateOutputPath)">
-
-      <Output TaskParameter="GeneratedFiles"
-              ItemName="_GeneratedRuntimeJson" />
-
-    </GenerateRuntimeJson>
+  <ItemGroup>
+    <_GeneratedRuntimeJson Include="$(IntermediateOutputPath)runtime.json" />
+  </ItemGroup>
+  <Target
+    Name="GenerateRuntimeJson"
+    BeforeTargets="_GetPackageFiles"
+    Outputs="@(_GeneratedRuntimeJson)">
 
     <ItemGroup>
-      <None Include="@(_GeneratedRuntimeJson)"
-            Pack="true"
-            PackagePath="/" />
+      <RuntimeJsonLines Include="{&quot;runtimes&quot;:{" />
+      <RuntimeJsonLines Include="@(SupportedRuntimeIdentifier -> '&quot;%(Identity)&quot;:{&quot;$(PackageId)&quot;:{&quot;$(PackageId).runtime.%(Identity)&quot;:&quot;$(PackageVersion)&quot;}}', ', ')" />
+      <RuntimeJsonLines Include="}}" />
+    </ItemGroup>
+
+    <WriteLinesToFile
+      File="@(_GeneratedRuntimeJson)"
+      Lines="@(RuntimeJsonLines)"
+      WriteOnlyWhenDifferent="true"
+      Overwrite="true" />
+
+    <ItemGroup>
+      <None Include="@(_GeneratedRuntimeJson)" Pack="true" PackagePath="/" />
     </ItemGroup>
   </Target>
 
-  <!--
-    Strip the (empty) assembly/XML output from the .nupkg while keeping
-    @(_TargetPathsToSymbols), so the .snupkg is valid but the package still
-    behaves as a pure meta package: no lib/ folder in the .nupkg.
-  -->
-  <Target Name="StripBuildOutputFromPackage"
-          AfterTargets="_WalkEachTargetPerFramework">
+  <Target Name="StripBuildOutputFromPackage" AfterTargets="_WalkEachTargetPerFramework">
     <ItemGroup>
       <_BuildOutputInPackage Remove="@(_BuildOutputInPackage)" />
+      <_TargetPathsToSymbols Remove="@(_TargetPathsToSymbols)" />
     </ItemGroup>
   </Target>
 

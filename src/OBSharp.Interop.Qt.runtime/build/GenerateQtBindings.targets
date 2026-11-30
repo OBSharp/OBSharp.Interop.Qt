@@ -1,0 +1,256 @@
+<Project>
+  <!-- 头文件收集、clang 参数、调用绑定生成器，并产出发给 CMake 的清单。
+       配置项与跨文件路径（QtBindingNamespace、QtNativeName、QtTrimPrefix、QtModule、
+       __QtBindingRoot、ObsDepsQt6SdkRoot）都定义在 OBSharp.Interop.Qt.targets；
+       本文件只保留在目标体内算出、且只在本文件使用的值，以及 InlineTask 定义。 -->
+
+  <!-- 内联任务：逐个头文件判断是否 include Qt 私有头（形如 QtXxx/private/...）。
+       MSBuild 的条件与 %() 元数据都不能在求值时调用 File.ReadAllText，因此交给它一次读完再回填。 -->
+  <UsingTask TaskName="FilterQtPublicHeaders"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Headers ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <PublicHeaders ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Using Namespace="Microsoft.Build.Utilities" />
+      <Code Type="Fragment" Language="cs">
+        var result = new List&lt;ITaskItem&gt;();
+        foreach (var header in Headers)
+        {
+            string path = header.GetMetadata("FullPath");
+            if (!File.Exists(path))
+                continue;
+
+            // 生成器只解析公开头；跳过 include 了 Qt 私有头的文件。
+            // Linux 发行版的 D-Bus 桥接头属于这一类，Windows/macOS 预编译包没有私有头。
+            string text = File.ReadAllText(path);
+            if (text.Contains("/private/"))
+                continue;
+
+            result.Add(header);
+        }
+
+        PublicHeaders = result.ToArray();
+      </Code>
+    </Task>
+  </UsingTask>
+
+  <!-- 生成器输出子目录与响应文件路径：本文件内多个目标共用，所以在目标里算一次 -->
+  <Target Name="__InitQtGeneratePaths" DependsOnTargets="RestoreObsDeps">
+    <PropertyGroup>
+      <__QtTypeDefineDirectory>$(__QtBindingRoot)type_define\</__QtTypeDefineDirectory>
+      <__QtNativeMethodDirectory>$(__QtBindingRoot)native_method\</__QtNativeMethodDirectory>
+      <__QtManagedMethodDirectory>$(__QtBindingRoot)managed_method\</__QtManagedMethodDirectory>
+      <__QtConstantDirectory>$(__QtBindingRoot)constant\</__QtConstantDirectory>
+
+      <__QtGenerateRsp>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)generate.rsp'))</__QtGenerateRsp>
+      <__QtBindingStamp>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)generate.stamp'))</__QtBindingStamp>
+
+      <!-- Qt6 的 include 目录：来自 RestoreObsDeps 解压好的 SDK -->
+      <__ObsDepsQt6SdkInclude>$([MSBuild]::NormalizeDirectory('$(ObsDepsQt6SdkRoot)', 'include\'))</__ObsDepsQt6SdkInclude>
+    </PropertyGroup>
+
+    <Error Condition=" !Exists('$(__ObsDepsQt6SdkInclude)') "
+           Text="未找到 Qt6 头文件目录 $(__ObsDepsQt6SdkInclude)。请确认 RestoreObsDeps 已完成。" />
+    <Error Condition=" '@(QtModule)' == '' "
+           Text="QtModule 为空：至少需要一个 Qt 模块才能生成绑定。" />
+  </Target>
+
+  <!-- 收集模块头文件：QtModule.Identity 就是模块名，Qt SDK 的 include 目录一律以 "Qt" 开头
+       （Concurrent 对应 QtConcurrent、OpenGL 对应 QtOpenGL、UiTools 对应 QtUiTools），
+       所以一条 Include 按项批处理即可覆盖全部模块，不需要逐模块写死目录，
+       也不需要「某模块是否在清单里」这种求值。
+       排除规则：q*global.h / *_p.h / *_impl.h / *_win.h / *_mac.h / *_platform.h。
+       SDK 里缺某个模块目录时该模块自动跳过（Exists 兜底），不再单独维护开关。 -->
+  <Target Name="__CollectQtModuleHeaders" DependsOnTargets="__InitQtGeneratePaths">
+    <ItemGroup>
+      <__QtModuleHeaders Remove="@(__QtModuleHeaders)" />
+
+      <__QtModuleHeaders Include="$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*.h"
+                         Exclude="$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\q*global.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_p.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_impl.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_win.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_mac.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_platform.h"
+                         Condition=" Exists('$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)')" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <__QtModuleHeaderCount>@(__QtModuleHeaders->Count())</__QtModuleHeaderCount>
+    </PropertyGroup>
+    <Message Importance="high" Text="Qt: 模块头文件（文件名过滤后）：$(__QtModuleHeaderCount) 个" />
+  </Target>
+
+  <!-- 再按内容过滤：跳过 include 了 Qt 私有头的文件 -->
+  <Target Name="__FilterQtHeaders" DependsOnTargets="__CollectQtModuleHeaders">
+    <ItemGroup>
+      <__QtHeaders Remove="@(__QtHeaders)" />
+    </ItemGroup>
+
+    <FilterQtPublicHeaders Headers="@(__QtModuleHeaders)">
+      <Output TaskParameter="PublicHeaders" ItemName="__QtHeaders" />
+    </FilterQtPublicHeaders>
+
+    <PropertyGroup>
+      <__QtPublicHeaderCount>@(__QtHeaders->Count())</__QtPublicHeaderCount>
+    </PropertyGroup>
+    <Message Importance="high" Text="Qt: 公共头文件：$(__QtPublicHeaderCount) 个" />
+
+    <Error Condition=" '@(__QtHeaders)' == '' "
+           Text="没有收集到任何 Qt 公共头文件，请检查 QtModule 与 $(__ObsDepsQt6SdkInclude)。" />
+  </Target>
+
+  <!-- libclang 参数：语言标准、Qt include、MSVC STL 与 Windows SDK（按系统头传入） -->
+  <Target Name="__BuildQtClangArguments" DependsOnTargets="__FilterQtHeaders;InitializeEnvironment">
+    <ItemGroup>
+      <__QtClangArgLine Remove="@(__QtClangArgLine)" />
+      <__QtClangArgLine Include="-std=c++20" />
+      <__QtClangArgLine Include="-I" />
+      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(__ObsDepsQt6SdkInclude)'))&quot;" />
+
+      <__QtClangArgLine Include="-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" Condition=" $([System.OperatingSystem]::IsWindows()) " />
+      <__QtClangArgLine Include="-fms-compatibility" Condition=" $([System.OperatingSystem]::IsWindows()) " />
+      <__QtClangArgLine Include="-fms-extensions" Condition=" $([System.OperatingSystem]::IsWindows()) " />
+
+      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(MSVCRoot)' != '' " />
+      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(MSVCRoot)include'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(MSVCRoot)' != '' " />
+
+      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)\ucrt'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)\shared'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)\um'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+    </ItemGroup>
+  </Target>
+
+  <!-- 响应文件：一行一个参数。带值的选项与每个头文件各占一行；
+       生成器选项与全部头文件之后单独一行分隔符，其后每行一个原样交给 clang 的参数。 -->
+  <Target Name="__WriteQtGenerateRsp" DependsOnTargets="__BuildQtClangArguments">
+    <MakeDir Directories="$(__QtTypeDefineDirectory);$(__QtNativeMethodDirectory);$(__QtManagedMethodDirectory);$(__QtConstantDirectory)" />
+
+    <ItemGroup>
+      <__QtRspLine Remove="@(__QtRspLine)" />
+      <__QtRspLine Include="qt" />
+      <!-- 修剪前缀一次可吃多个值，必须排在全部「选项 值」之前 -->
+      <__QtRspLine Include="@(QtTrimPrefix->'--trim-prefix &quot;%(Identity)&quot;')" />
+      <__QtRspLine Include="--namespace &quot;$(QtBindingNamespace)&quot;" />
+      <__QtRspLine Include="--native-name &quot;$(QtNativeName)&quot;" />
+      <__QtRspLine Include="--native-output &quot;$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)'))&quot;" />
+      <__QtRspLine Include="--type-define-output &quot;$([System.IO.Path]::GetFullPath('$(__QtTypeDefineDirectory)'))&quot;" />
+      <__QtRspLine Include="--native-method-output &quot;$([System.IO.Path]::GetFullPath('$(__QtNativeMethodDirectory)'))&quot;" />
+      <__QtRspLine Include="--managed-method-output &quot;$([System.IO.Path]::GetFullPath('$(__QtManagedMethodDirectory)'))&quot;" />
+      <__QtRspLine Include="--constant-output &quot;$([System.IO.Path]::GetFullPath('$(__QtConstantDirectory)'))&quot;" />
+      <__QtRspLine Include="--return-string-marshaller &quot;$(QtReturnStringMarshaller)&quot;" />
+      <__QtRspLine Include="@(__QtHeaders->'--header &quot;%(FullPath)&quot;')" />
+      <__QtRspLine Include="--" />
+      <__QtRspLine Include="@(__QtClangArgLine)" />
+    </ItemGroup>
+
+    <WriteLinesToFile File="$(__QtGenerateRsp)"
+                      Lines="@(__QtRspLine)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- 生成物缺失时只删 stamp，让增量失效；输出目录由生成器自己清理 -->
+  <Target Name="__EnsureQtBindingOutputs" DependsOnTargets="__InitQtGeneratePaths">
+    <ItemGroup>
+      <__QtOutTypeDefine Include="$(__QtTypeDefineDirectory)*.cs" />
+      <__QtOutNativeMethod Include="$(__QtNativeMethodDirectory)*.cs" />
+      <__QtOutShimHeader Include="$(__QtBindingRoot)$(QtNativeName).h" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <__QtOutputsOk>true</__QtOutputsOk>
+      <__QtOutputsOk Condition=" '@(__QtOutTypeDefine)' == '' OR '@(__QtOutNativeMethod)' == '' OR '@(__QtOutShimHeader)' == '' ">false</__QtOutputsOk>
+    </PropertyGroup>
+
+    <Delete Files="$(__QtBindingStamp)" Condition=" '$(__QtOutputsOk)' != 'true' " />
+
+    <ItemGroup>
+      <__QtOutTypeDefine Remove="@(__QtOutTypeDefine)" />
+      <__QtOutNativeMethod Remove="@(__QtOutNativeMethod)" />
+      <__QtOutShimHeader Remove="@(__QtOutShimHeader)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- C# 绑定在 Restore 阶段就要生成：Restore 之后 obj 里的生成源码就是完整状态，
+       Build 拿到的是现成文件，不再依赖「先 build 才生成」的隐式顺序。
+       同一目标也挂在 Build 侧（__AddQtBindingSources），stamp 命中时直接跳过，不重复跑生成器。 -->
+  <Target Name="__GenerateQtBindingsOnRestore"
+          AfterTargets="Restore"
+          DependsOnTargets="GenerateQtBindings" />
+
+  <Target Name="GenerateQtBindings"
+          DependsOnTargets="InitializeEnvironment;RestoreObsDeps;__EnsureQtBindingOutputs;__WriteQtGenerateRsp"
+          Inputs="@(__QtBindingInput);@(__QtHeaders->'%(FullPath)')"
+          Outputs="$(__QtBindingStamp)">
+
+    <Message Importance="high" Text="Qt: 生成绑定（$(QtRuntimeIdentifier)）" />
+
+    <Exec Command="$(QtBindingGeneratorCommand) &quot;@$(__QtGenerateRsp)&quot;"
+          EchoOff="true"
+          StandardOutputImportance="high"
+          StandardErrorImportance="high" />
+
+    <Touch Files="$(__QtBindingStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <!-- 写出 generated-modules.cmake：CMakeLists.txt 读它拿到 PCH、共享库清单与库名 -->
+  <Target Name="__WriteQtGeneratedModules" DependsOnTargets="GenerateQtBindings">
+    <PropertyGroup>
+      <__QtNativeNameUpper>$([System.String]::Copy('$(QtNativeName)').ToUpperInvariant())</__QtNativeNameUpper>
+      <__QtNativeNameUpper>$([System.Text.RegularExpressions.Regex]::Replace('$(__QtNativeNameUpper)', '[^A-Z0-9_]', '_'))</__QtNativeNameUpper>
+      <__QtNativeLibrariesVariable>$(__QtNativeNameUpper)_LIBRARIES</__QtNativeLibrariesVariable>
+      <__QtGeneratedPchPath>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)$(QtNativeName).pch.h').Replace('\', '/'))</__QtGeneratedPchPath>
+      <__QtGeneratedManifestPath>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)$(QtNativeName).cmake').Replace('\', '/'))</__QtGeneratedManifestPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <__QtGeneratedModulesLine Remove="@(__QtGeneratedModulesLine)" />
+      <__QtGeneratedModulesLine Include="set(OBSHARP_QT_GENERATED_MODULES" />
+      <__QtGeneratedModulesLine Include="@(QtModule->'  %(Identity)')" />
+      <__QtGeneratedModulesLine Include=")" />
+      <__QtGeneratedModulesLine Include="set(OBSHARP_QT_PCH_HEADER" />
+      <__QtGeneratedModulesLine Include="  &quot;$(__QtGeneratedPchPath)&quot;" />
+      <__QtGeneratedModulesLine Include=")" />
+      <__QtGeneratedModulesLine Include="set(OBSHARP_NATIVE_MANIFEST" />
+      <__QtGeneratedModulesLine Include="  &quot;$(__QtGeneratedManifestPath)&quot;" />
+      <__QtGeneratedModulesLine Include=")" />
+      <__QtGeneratedModulesLine Include="set(OBSHARP_NATIVE_NAME" />
+      <__QtGeneratedModulesLine Include="  &quot;$(QtNativeName)&quot;" />
+      <__QtGeneratedModulesLine Include=")" />
+      <__QtGeneratedModulesLine Include="set(OBSHARP_NATIVE_LIBRARIES_VARIABLE" />
+      <__QtGeneratedModulesLine Include="  &quot;$(__QtNativeLibrariesVariable)&quot;" />
+      <__QtGeneratedModulesLine Include=")" />
+    </ItemGroup>
+
+    <WriteLinesToFile File="$(__QtBindingRoot)generated-modules.cmake"
+                      Lines="@(__QtGeneratedModulesLine)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- 把生成出来的 C# 文件加入编译。每次都在 CoreCompile 之前执行，
+       即使 GenerateQtBindings 因 stamp 命中被跳过，Compile 项仍会被补上。
+       同时作为 Build 阶段的兜底：万一没有先跑 Restore（例如 no-restore 且从未还原过），
+       这里仍会生成。 -->
+  <Target Name="__AddQtBindingSources"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="GenerateQtBindings;__InitQtGeneratePaths">
+    <ItemGroup>
+      <!-- 幂等：先移除路径里含 qt-bindings 的旧项，再加绝对路径。
+           本目标在一次构建里可能被触达多次，不清理会重复加入同一批文件（CS0101）。 -->
+      <Compile Remove="@(Compile)" Condition=" $([System.String]::Copy('%(Compile.FullPath)').Contains('qt-bindings')) " />
+
+      <Compile Include="$(__QtTypeDefineDirectory)*.cs" />
+      <Compile Include="$(__QtNativeMethodDirectory)*.cs" />
+      <Compile Include="$(__QtManagedMethodDirectory)*.cs" />
+      <Compile Include="$(__QtConstantDirectory)*.cs" />
+    </ItemGroup>
+  </Target>
+
+</Project>

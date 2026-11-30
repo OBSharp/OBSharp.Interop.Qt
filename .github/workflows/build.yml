@@ -65,19 +65,12 @@ jobs:
           </Project>
           "@ | Set-Content Directory.Version.props -Encoding utf8
 
-          @"
-          set(OBSHARP_VERSION "$($Version.SemVer)")
-          set(OBSHARP_VERSION_NUMERIC "$($Version.MajorMinorPatch)")
-          set(OBSHARP_VERSION_FILE "$($Version.AssemblyFileSemVer)")
-          "@ | Set-Content Directory.Version.cmake -Encoding utf8
-
       - name: 上传版本文件产物
         uses: actions/upload-artifact@v7
         with:
           name: version-files
           path: |
             Directory.Version.props
-            Directory.Version.cmake
 
   build:
     name: 构建
@@ -125,7 +118,7 @@ jobs:
         if: startsWith(matrix.rid, 'linux-')
         run: |
           # 运行镜像已预装 clang / cmake / ninja / GCC，只需补齐 Qt6 开发包。
-          # Linux 使用发行版 Qt6（obs-deps.cmake 在 Linux 上会跳过自动下载）。
+          # Linux 使用发行版 Qt6（RestoreObsDeps 在 Linux 上会跳过自动下载）。
           $Packages = @(
             'qt6-base-dev'        # Core Concurrent Gui Widgets Network Xml OpenGL OpenGLWidgets
             'qt6-multimedia-dev'  # Multimedia MultimediaWidgets SpatialAudio
@@ -164,27 +157,15 @@ jobs:
           name: version-files
           path: .
 
-      - name: 配置 Native 项目
+      - name: 还原
         env:
-          # obs-deps 需要查询 GitHub API 才能拿到依赖包的校验值。
-          # 未认证请求限流为 60 次/小时/IP，而托管运行器共享出口 IP
-          # （macOS 尤其容易触发），因此用 token 走 5000 次/小时的配额。
           GITHUB_TOKEN: ${{ github.token }}
-        run: cmake --preset ${{ matrix.rid }}
-
-      - name: 生成 Native 项目
-        run: cmake --build --preset ${{ matrix.rid }}-release
-
-      - name: 准备复制文件
-        run: cmake --install artifacts/obj/OBSharp.Interop.Qt.runtime/${{ matrix.rid }} --config Release
-
-      - name: 还原托管程序集
         run: dotnet restore --graph --artifacts-path artifacts --runtime ${{ matrix.rid }}
 
-      - name: 构建托管程序集
+      - name: 构建
         run: dotnet build --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore
 
-      - name: 打包托管程序集
+      - name: 打包
         run: dotnet pack --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build --include-symbols --include-source
 
       - name: 收集 NuGet 包

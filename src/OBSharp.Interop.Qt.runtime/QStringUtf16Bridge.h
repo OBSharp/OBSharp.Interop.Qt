@@ -11,7 +11,7 @@
 
 #include <stdint.h>
 
-#include "Generated/cpp_shim_marshal.hpp"
+#include "cpp_shim_marshal.hpp"
 
 #if defined(__cplusplus)
 extern "C" {

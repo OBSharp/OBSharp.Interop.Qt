@@ -1,14 +1,33 @@
-if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/Generated/generated-modules.cmake")
-    message(FATAL_ERROR
-        "Missing generated Qt sources. Run CMake configure from the project root first.")
-endif()
+cmake_minimum_required(VERSION 3.20)
 
+# 本文件由 msbuild 直接当作顶层工程配置（-S 指向本目录）。
+
+project(obsharp-qt-shim LANGUAGES CXX)
+
+# 与生成器的 clang 参数一致：C++20。
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 生成物根目录：msbuild 把生成结果放在自己的中间目录，并通过 -DOBSHARP_GENERATED_ROOT 传入，
+# 这里据此定位 generated-modules.cmake 与全部 shim 源、头文件。
+
+if(NOT DEFINED OBSHARP_GENERATED_ROOT OR "${OBSHARP_GENERATED_ROOT}" STREQUAL "")
+    set(OBSHARP_GENERATED_ROOT "${CMAKE_CURRENT_LIST_DIR}/Generated")
+endif()
+file(TO_CMAKE_PATH "${OBSHARP_GENERATED_ROOT}" OBSHARP_GENERATED_ROOT)
+string(REGEX REPLACE "[/\\\\]+$" "" OBSHARP_GENERATED_ROOT "${OBSHARP_GENERATED_ROOT}")
+
+if(NOT EXISTS "${OBSHARP_GENERATED_ROOT}/generated-modules.cmake")
+    message(FATAL_ERROR
+        "Missing generated Qt sources: ${OBSHARP_GENERATED_ROOT}/generated-modules.cmake"
+        " - 先生成绑定：msbuild 的 GenerateQtBindings 目标。")
+endif()
 option(OBSHARP_NATIVE_PRECOMPILE_HEADERS
     "为 Qt 绑定启用预编译头（显著加快数百个翻译单元的编译）" ON)
 
-# 模块清单、预编译头路径与共享库清单路径都由 code-gen.cmake 写入
-# generated-modules.cmake，本文件不再自行猜测产物名。
-include(Generated/generated-modules.cmake)
+# 模块清单、预编译头路径与共享库清单路径都由 msbuild 的 __WriteQtGeneratedModules
+# 写入 generated-modules.cmake，本文件不再自行猜测产物名。
+include("${OBSHARP_GENERATED_ROOT}/generated-modules.cmake")
 
 if(OBSHARP_NATIVE_PRECOMPILE_HEADERS AND
    NOT EXISTS "${OBSHARP_QT_PCH_HEADER}")
@@ -25,7 +44,7 @@ if(NOT EXISTS "${OBSHARP_NATIVE_MANIFEST}")
         "Missing generated native library manifest: ${OBSHARP_NATIVE_MANIFEST}")
 endif()
 
-# 现在的 CMAKE_PREFIX_PATH 里已经由 obs-deps.cmake 塞好了刚刚下载的 Qt6 路径
+# Qt6 路径由 msbuild 通过 -DCMAKE_PREFIX_PATH 传入（RestoreObsDeps 解压好的 SDK）
 find_package(Qt6 REQUIRED COMPONENTS ${OBSHARP_QT_GENERATED_MODULES})
 
 set(qt_targets)
@@ -66,8 +85,8 @@ if(Designer IN_LIST OBSHARP_QT_GENERATED_MODULES)
 endif()
 
 file(GLOB OBSHARP_QT_GENERATED_HEADERS CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_LIST_DIR}/Generated/*.h"
-    "${CMAKE_CURRENT_LIST_DIR}/Generated/*.hpp"
+    "${OBSHARP_GENERATED_ROOT}/*.h"
+    "${OBSHARP_GENERATED_ROOT}/*.hpp"
 )
 
 # 手写的原生扩展：生成器只产出导出表，像 QString<->string 这类跨边界复制需要
@@ -112,7 +131,7 @@ foreach(library IN LISTS OBSHARP_NATIVE_LIBRARIES)
     target_sources(${library} PRIVATE ${OBSHARP_QT_GENERATED_HEADERS})
     target_sources(${library} PRIVATE ${OBSHARP_NATIVE_EXTRA_SOURCES})
     target_include_directories(${library} PRIVATE
-        "${CMAKE_CURRENT_LIST_DIR}/Generated")
+        "${OBSHARP_GENERATED_ROOT}")
     set_target_properties(${library} PROPERTIES
         CXX_EXTENSIONS OFF
     )

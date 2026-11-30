@@ -2,9 +2,10 @@
 
   <PropertyGroup>
     <!--
-      本项目就是绑定程序集：Generated/ 下的 C# 绑定（生成器产出）与项目根下的
-      托管便利层、两个自定义封送器一起编译进 lib/net11.0/OBSharp.Interop.Qt.dll；
-      原生库由同目录的 CMakeLists.txt 构建，按 RID 装进 runtimes/<rid>/native/。
+      本项目就是绑定程序集：C# 绑定由生成器产出（build/GenerateQtBindings.targets），
+      与项目根下的两个自定义封送器一起编译进 lib/net11.0/OBSharp.Interop.Qt.dll；
+      原生库由同目录的 CMakeLists.txt 构建（build/BuildQtNative.targets），
+      打包时从 obj 直接按 runtimes/<rid>/native/ 取，不在源码目录留产物。
       元包 OBSharp.Interop.Qt 的 runtime.json 按 RID 指向本包。
     -->
     <RootNamespace>OBSharp.Interop.Qt</RootNamespace>
@@ -13,13 +14,12 @@
     <Description>OBSharp.Interop.Qt 的托管绑定程序集与原生库（按 RID 分发）。</Description>
 
     <!--
-      原生共享库的产物名与 LibraryImport 的库名由生成器的 native-name 选项一并决定，
-      见根目录 cmake/code-gen.cmake 的 _obsharp_native_name / _obsharp_library_name。
-      LibraryImport 用的库名决定着加载哪个文件，与打包位置无关，因此本包只负责把产物
-      原样放进 runtimes/<rid>/native/；把该库名映射到这份产物的包级 runtime.json
-      由元包 OBSharp.Interop.Qt 生成，不在本包里写。
+      原生共享库的产物名与 LibraryImport 的库名由生成器的 native-name 选项一并决定
+      （见 build/GenerateQtBindings.targets 的 QtNativeName）。
+      LibraryImport 用的库名决定着加载哪个文件，与打包位置无关；把该库名映射到包内
+      runtimes/<rid>/native/ 下产物的包级 runtime.json 由元包生成，不在本包里写。
     -->
-    <ObSharpNativeLibraryName>obsharp-qt-shim</ObSharpNativeLibraryName>
+    <QtNativeLibraryName>obsharp-qt-shim</QtNativeLibraryName>
 
     <!-- 生成的绑定使用 LibraryImport + 自定义封送器，运行时不做封送推断。 -->
     <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
@@ -35,23 +35,11 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
-  <ItemGroup>
-    <!-- 原生库由 CMake 产物按 RID 放进来，随包分发。 -->
-    <None Update="runtimes\$(RuntimeIdentifier)\native\**\*"
-          Pack="True"
-          PackagePath="%(Identity)" />
-  </ItemGroup>
-
   <!--
-    包内缺少原生库时，LibraryImport 会在运行时才失败（失败信息只有「找不到库」），
-    很难定位。打包时直接拦住：本包是 RID 专用包，没有原生库就没有意义。
+    Qt 绑定的 msbuild 集成：绑定生成与原生 shim 编译（产物都在 obj 里，打包时直接取）。
+    细节见 build/OBSharp.Interop.Qt.targets。
+    关掉原生部分：-p:QtBuildNative=false（只改托管代码时用，原生库沿用上一次的产物）。
   -->
-  <Target Name="ValidateObSharpNativeArtifacts"
-          BeforeTargets="_GetPackageFiles"
-          Condition="'$(IsPackable)' == 'true' and '$(RuntimeIdentifier)' != ''">
-
-    <Error Condition="!Exists('runtimes\$(RuntimeIdentifier)\native\$(ObSharpNativeLibraryName).dll') AND !Exists('runtimes\$(RuntimeIdentifier)\native\lib$(ObSharpNativeLibraryName).so') AND !Exists('runtimes\$(RuntimeIdentifier)\native\lib$(ObSharpNativeLibraryName).dylib')"
-           Text="缺少原生库：runtimes\$(RuntimeIdentifier)\native\ 下没有 $(ObSharpNativeLibraryName)。请先构建并安装 CMake 项目（cmake --preset $(RuntimeIdentifier) / cmake --build --preset $(RuntimeIdentifier)-release / cmake --install）。" />
-  </Target>
+  <Import Project="build\OBSharp.Interop.Qt.targets" />
 
 </Project>

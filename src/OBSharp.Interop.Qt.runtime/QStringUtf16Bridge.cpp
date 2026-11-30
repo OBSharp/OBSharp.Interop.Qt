@@ -13,8 +13,8 @@
 // 生成器的 PCH 里只有 qchar.h（没有任何 QString 头），因此本文件自己 include
 // QString；PCH 是否启用都能编译。
 
-#include "Generated/cpp_shim_marshal.hpp"
-#include "Generated/obsharp-qt-shim.h"
+#include "cpp_shim_marshal.hpp"
+#include "obsharp-qt-shim.h"
 #include "QStringUtf16Bridge.h"
 
 #include <QtCore/QChar>

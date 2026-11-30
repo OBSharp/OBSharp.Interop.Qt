@@ -23,30 +23,36 @@
 ## 环境要求
 
 - .NET SDK（版本以 `global.json` 为准）
-- CMake 3.20 及以上
+- CMake 3.20 及以上（只用于编译 C++ shim，由 MSBuild 自动调用，不需要自己配置）
 - C++20 编译器（MSVC / GCC / Clang）
 - Qt 6 开发环境：Windows 与 macOS 由构建过程自动准备，Linux 使用发行版提供的 Qt 6
 
 ## 构建
 
+依赖定位、头文件收集、调用绑定生成器、编译原生库全部由 MSBuild 完成，一条命令即可：
+
 ```pwsh
 dotnet tool restore
-cmake --preset <平台预设>                    # 生成 C# 绑定与 C++ shim
-cmake --build --preset <平台预设>-release    # 编译原生库
-cmake --install artifacts/obj/OBSharp.Interop.Qt.runtime/<平台预设> --config Release
-dotnet build --artifacts-path artifacts --runtime <平台预设>
+dotnet build --artifacts-path artifacts --runtime <rid>
 ```
 
-可用的平台预设见 `CMakePresets.json`，当前为 `win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。
+支持的 RID 为 `win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。
+
+打包：
+
+```pwsh
+dotnet pack --artifacts-path artifacts --runtime <rid> --configuration Release
+```
 
 ## 项目结构
 
 | 路径 | 内容 |
 | :--- | :--- |
 | `src/OBSharp.Interop.Qt` | 元包：只有按 RID 指向各 `OBSharp.Interop.Qt.runtime.<rid>` 的 `runtime.json` |
-| `src/OBSharp.Interop.Qt.runtime` | 托管绑定程序集 `OBSharp.Interop.Qt.dll`、原生库的 CMake 项目与打好的原生库（`runtimes/<rid>/native/`） |
-| `src/OBSharp.Interop.Qt.runtime/Generated` | 生成器产物：C++ shim 源码、PCH、CMake 清单，以及 `type_define`、`native_method`、`managed_method`、`constant` 四个阶段的 C# 绑定 |
-| `cmake/code-gen.cmake` | 调用生成器：`qt` 子命令、模块与头文件列表、四阶段输出目录、clang 参数 |
+| `src/OBSharp.Interop.Qt.runtime` | 托管绑定程序集 `OBSharp.Interop.Qt.dll` 与原生库的 `CMakeLists.txt` |
+| `src/OBSharp.Interop.Qt.runtime/build` | MSBuild 集成：依赖定位、绑定生成、原生库编译与打包 |
+| `<obj>/qt-bindings` | 生成器产物：C++ shim 源码、PCH、CMake 清单，以及 `type_define`、`native_method`、`managed_method`、`constant` 四个阶段的 C# 绑定 |
+| `<obj>/qt-native` | CMake 构建树与原生库产物，打包时从这里取 |
 
 原生共享库的名字由 `--native-name` 决定（`obsharp-qt-shim`，Windows 上是
 `obsharp-qt-shim.dll`），`LibraryImport` 用的库名与它一致。

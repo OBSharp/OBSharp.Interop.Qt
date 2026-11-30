@@ -1,0 +1,162 @@
+<Project>
+  <!-- 用 CMake 编译原生 shim。只做 C++ 编译这一段：绑定生成与依赖准备都由 msbuild 完成
+       （见 GenerateQtBindings / RestoreObsDeps）。CMake 在这里只负责跨平台编译，读生成器
+       写出的 obsharp-qt-shim.cmake 清单。
+
+       产物只落在 msbuild 的中间目录 obj\<配置>_<rid>\qt-native\，源码目录不留任何构建产物。
+       同一个产物被三个阶段消费：
+         Build    —— 编译，并复制到输出目录（bin/），运行时可加载；
+         Publish  —— 复制到 publish 目录；
+         Pack     —— 登记为 runtimes/<rid>/native/ 下的包内容。
+
+       配置项与跨文件路径（QtBuildNative、QtNativeName、QtRuntimeIdentifier、
+       __QtNativeBuildRoot、__QtBindingRoot、ObsDepsQt6SdkRoot）都定义在
+       OBSharp.Interop.Qt.targets；本文件只保留在目标体内算出、且只在本文件使用的值。
+
+       命令行一律用项列表 + @(...) 展开：属性里拼长命令会在引号/空格上出错，
+       而且容易撞上命令行长度限制。 -->
+
+  <!-- 原生库产物路径：本文件多个目标共用，所以在目标里算一次 -->
+  <Target Name="__InitQtNativePaths" Condition=" '$(QtBuildNative)' == 'true' ">
+    <PropertyGroup>
+      <__QtNativeExpectedOutput>$([System.IO.Path]::GetFullPath('$(__QtNativeBuildRoot)$(Configuration)\$(QtNativeName).dll'))</__QtNativeExpectedOutput>
+    </PropertyGroup>
+    <Message Importance="low" Text="Qt: 原生构建目录 $(__QtNativeBuildRoot)" />
+  </Target>
+
+  <Target Name="ConfigureQtNative"
+          DependsOnTargets="InitializeEnvironment;__InitQtNativePaths;__WriteQtGeneratedModules;__InitQtGeneratePaths"
+          Inputs="@(__QtBindingInput);$(MSBuildProjectDirectory)\CMakeLists.txt;$(__QtBindingRoot)generated-modules.cmake"
+          Outputs="$(__QtNativeBuildRoot)CMakeCache.txt"
+          Condition=" '$(QtBuildNative)' == 'true' ">
+
+    <Error Condition=" '$(CMakePath)' == '' OR !Exists('$(CMakePath)') "
+           Text="未找到 cmake。请安装 Visual Studio 的 CMake 组件，或用属性 CMakePath 指定完整路径。" />
+
+    <MakeDir Directories="$(__QtNativeBuildRoot)" />
+
+    <PropertyGroup>
+      <!-- 生成器平台：Windows 上按 RID 决定；其它平台交给 cmake 默认（Ninja） -->
+      <__QtNativeGeneratorPlatform Condition=" '$(QtRuntimeIdentifier)' == 'win-arm64' ">ARM64</__QtNativeGeneratorPlatform>
+      <__QtNativeGeneratorPlatform Condition=" '$(QtRuntimeIdentifier)' == 'win-x64' OR '$(QtRuntimeIdentifier)' == 'win-x86' ">x64</__QtNativeGeneratorPlatform>
+    </PropertyGroup>
+
+    <!-- 每个参数一项：含空格的路径作为一个整体传进去，由 Exec 负责加引号 -->
+    <ItemGroup>
+      <__QtNativeConfigureArg Remove="@(__QtNativeConfigureArg)" />
+      <__QtNativeConfigureArg Include="-S" />
+      <__QtNativeConfigureArg Include="&quot;$(MSBuildProjectDirectory)&quot;" />
+      <__QtNativeConfigureArg Include="-B" />
+      <__QtNativeConfigureArg Include="&quot;$(__QtNativeBuildRoot.TrimEnd('\'))&quot;" />
+      <__QtNativeConfigureArg Include="-DOBSHARP_GENERATED_ROOT=&quot;$(__QtBindingRoot.TrimEnd('\'))&quot;" />
+      <__QtNativeConfigureArg Include="-DOBSHARP_RUNTIME_IDENTIFIER=$(QtRuntimeIdentifier)" />
+      <__QtNativeConfigureArg Include="-DCMAKE_PREFIX_PATH=&quot;$(ObsDepsQt6SdkRoot.TrimEnd('\'))&quot;" />
+      <__QtNativeConfigureArg Include="-A" Condition=" '$(__QtNativeGeneratorPlatform)' != '' " />
+      <__QtNativeConfigureArg Include="$(__QtNativeGeneratorPlatform)" Condition=" '$(__QtNativeGeneratorPlatform)' != '' " />
+    </ItemGroup>
+
+    <Message Importance="high" Text="Qt: 配置原生构建（$(QtRuntimeIdentifier)）" />
+
+    <Exec Command="&quot;$(CMakePath)&quot; @(__QtNativeConfigureArg, ' ')"
+          EchoOff="true"
+          StandardOutputImportance="high"
+          StandardErrorImportance="high" />
+  </Target>
+
+  <!-- 挂在构建链上：dotnet build 就要产出原生库，而不是只在 pack 时才编译。
+       AfterTargets=CoreCompile 而不是改 BuildDependsOn：SDK 的框架属性组在导入期
+       之后才赋值，在那里追加会被整体覆盖掉。 -->
+  <Target Name="BuildQtNative"
+          AfterTargets="CoreCompile"
+          DependsOnTargets="ConfigureQtNative"
+          Condition=" '$(QtBuildNative)' == 'true' "
+          Inputs="@(__QtBindingInput);$(MSBuildProjectDirectory)\CMakeLists.txt;$(__QtBindingRoot)generated-modules.cmake"
+          Outputs="$(__QtNativeExpectedOutput)">
+
+    <ItemGroup>
+      <__QtNativeBuildArg Remove="@(__QtNativeBuildArg)" />
+      <__QtNativeBuildArg Include="--build" />
+      <__QtNativeBuildArg Include="&quot;$(__QtNativeBuildRoot.TrimEnd('\'))&quot;" />
+      <__QtNativeBuildArg Include="--config" />
+      <__QtNativeBuildArg Include="&quot;$(Configuration)&quot;" />
+    </ItemGroup>
+
+    <Message Importance="high" Text="Qt: 编译原生 shim" />
+
+    <Exec Command="&quot;$(CMakePath)&quot; @(__QtNativeBuildArg, ' ')"
+          EchoOff="true"
+          StandardOutputImportance="high"
+          StandardErrorImportance="high" />
+
+    <Error Condition=" !Exists('$(__QtNativeExpectedOutput)') "
+           Text="cmake 构建完成但没找到原生库 $(__QtNativeExpectedOutput)。请检查 $(__QtNativeBuildRoot) 下的构建日志。" />
+  </Target>
+
+  <!-- Build 阶段：把原生库复制到输出目录，运行时（以及测试）才能直接加载。 -->
+  <Target Name="__CopyQtNativeToOutput"
+          AfterTargets="CopyFilesToOutputDirectory"
+          DependsOnTargets="BuildQtNative;__InitQtNativePaths"
+          Condition=" '$(QtBuildNative)' == 'true' ">
+
+    <PropertyGroup>
+      <__QtNativeOutputDir>$([MSBuild]::NormalizeDirectory('$(OutDir)'))</__QtNativeOutputDir>
+    </PropertyGroup>
+
+    <Copy SourceFiles="$(__QtNativeExpectedOutput)"
+          DestinationFolder="$(__QtNativeOutputDir)"
+          SkipUnchangedFiles="true"
+          Condition=" Exists('$(__QtNativeExpectedOutput)') " />
+
+    <Message Importance="normal" Text="Qt: 复制原生库到 $(__QtNativeOutputDir)" />
+  </Target>
+
+  <!-- Publish 阶段：把原生库放进 publish 目录。
+       ResolvedFileToPublish 是 dotnet publish 收集产物的清单，
+       追加后由 SDK 统一复制，不会被后续清理覆盖。 -->
+  <Target Name="__AddQtNativeToPublish"
+          AfterTargets="ComputeFilesToPublish"
+          DependsOnTargets="BuildQtNative;__InitQtNativePaths"
+          Condition=" '$(QtBuildNative)' == 'true' ">
+
+    <ItemGroup Condition=" Exists('$(__QtNativeExpectedOutput)') ">
+      <ResolvedFileToPublish Include="$(__QtNativeExpectedOutput)">
+        <RelativePath>$(QtNativeName).dll</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+
+    <Message Importance="normal" Text="Qt: 原生库加入 publish 清单" />
+  </Target>
+
+  <!-- Pack 阶段：直接取 obj 里的构建产物，按包内路径 runtimes/<rid>/native/ 登记。
+       不往源码目录复制任何东西。 -->
+  <Target Name="__AddQtNativePackageFiles"
+          BeforeTargets="_GetPackageFiles"
+          DependsOnTargets="BuildQtNative;__InitQtNativePaths"
+          Condition=" '$(QtBuildNative)' == 'true' ">
+    <ItemGroup>
+      <__QtNativePackageFile Include="$(__QtNativeExpectedOutput)" />
+      <None Include="@(__QtNativePackageFile)"
+            Pack="true"
+            PackagePath="runtimes/$(QtRuntimeIdentifier)/native/%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Clean 阶段：把生成物、原生构建树与解压出的 Qt SDK 一起删掉。
+       SDK 的 Clean 只清它自己登记过的文件，生成器产出的上千个 .cs、cmake 构建树
+       与解压目录都不在清单里，不在这里删就会残留。
+       归档与 Release JSON 留在仓库根的 .cache，所以 clean 之后不需要重新下载。 -->
+  <Target Name="__CleanQtArtifacts"
+          AfterTargets="Clean"
+          DependsOnTargets="__InitQtGeneratePaths;__InitQtNativePaths">
+
+    <RemoveDir Directories="$(__QtBindingRoot);$(__QtNativeBuildRoot)"
+              Condition=" '$(__QtBindingRoot)' != '' AND '$(__QtNativeBuildRoot)' != '' " />
+
+    <RemoveDir Directories="$(ObsDepsQt6SdkRoot)"
+              Condition=" '$(ObsDepsQt6SdkRoot)' != '' AND Exists('$(ObsDepsQt6SdkRoot)') " />
+
+    <Message Importance="normal" Text="Qt: 已清理 $(__QtBindingRoot)、$(__QtNativeBuildRoot) 与 $(ObsDepsQt6SdkRoot)" />
+  </Target>
+
+</Project>

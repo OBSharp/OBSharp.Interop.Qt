@@ -41,6 +41,11 @@
     <NoWarn>$(NoWarn);1591;CA1711;CA1716</NoWarn>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <QtRepositoryRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)'))</QtRepositoryRoot>
+    <ObsDepsVersion>2026-07-15</ObsDepsVersion>
+  </PropertyGroup>
+
   <Import Project="$(MSBuildThisFileDirectory)Directory.Version.props" Condition="Exists('$(MSBuildThisFileDirectory)Directory.Version.props')" />
 
 </Project>

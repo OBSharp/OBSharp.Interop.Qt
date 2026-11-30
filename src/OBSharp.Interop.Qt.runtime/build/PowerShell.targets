@@ -1,0 +1,27 @@
+<Project>
+
+  <!-- 查找 PowerShell 7 -->
+  <Target Name="__FindPowerShell" Condition=" '$(PowerShellCommand)' == '' ">
+    <Exec Command="pwsh -v" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="__PowerShell7ExitCode" />
+    </Exec>
+    <PropertyGroup>
+      <PowerShellCommand Condition=" '$(__PowerShell7ExitCode)' == '0' ">pwsh</PowerShellCommand>
+    </PropertyGroup>
+  </Target>
+
+  <!-- 查找 Windows PowerShell 5.1 -->
+  <Target Name="__FindWindowsPowerShell" Condition=" '$(PowerShellCommand)' == '' ">
+    <Exec Command="powershell -h" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="__WindowsPowerShell51ExitCode" />
+    </Exec>
+    <PropertyGroup>
+      <PowerShellCommand Condition=" '$(__WindowsPowerShell51ExitCode)' == '0' ">powershell</PowerShellCommand>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="EnsurePowerShell" Condition=" '$(PowerShellCommand)' == '' " DependsOnTargets="__FindPowerShell;__FindWindowsPowerShell">
+    <Error Condition=" '$(PowerShellCommand)' == '' " Text="未找到可用的 PowerShell，请安装 PowerShell 7 或 Windows PowerShell 5.1" />
+  </Target>
+
+</Project>
