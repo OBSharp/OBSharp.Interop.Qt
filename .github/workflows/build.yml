@@ -166,7 +166,7 @@ jobs:
         run: dotnet build --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore
 
       - name: 打包
-        run: dotnet pack --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build --include-symbols --include-source
+        run: dotnet pack ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build --include-symbols --include-source
 
       - name: 收集 NuGet 包
         uses: actions/upload-artifact@v7
@@ -229,7 +229,7 @@ jobs:
             }
 
       - name: 生成元包
-        run: dotnet pack .\src\OBSharp.Interop.Qt\ --graph --artifacts-path artifacts --configuration Release --include-symbols --include-source
+        run: dotnet pack ./src/OBSharp.Interop.Qt/ --graph --artifacts-path artifacts --configuration Release
 
       - name: 收集 NuGet 包
         uses: actions/upload-artifact@v7
