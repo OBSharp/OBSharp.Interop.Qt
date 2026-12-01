@@ -45,6 +45,9 @@
       <CMakePath Condition=" '$(CMakePath)' == '' AND '$(__VsInstallationRoot)' != '' AND Exists('$(__VsInstallationRoot)Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe') ">$(__VsInstallationRoot)Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe</CMakePath>
       <CMakePath Condition=" '$(CMakePath)' == '' AND '$(__ProgramFiles32)' != '' AND Exists('$(__ProgramFiles32)\CMake\bin\cmake.exe') ">$(__ProgramFiles32)\CMake\bin\cmake.exe</CMakePath>
       <CMakePath Condition=" '$(CMakePath)' == '' AND '$(__ProgramFiles64)' != '' AND Exists('$(__ProgramFiles64)\CMake\bin\cmake.exe') ">$(__ProgramFiles64)\CMake\bin\cmake.exe</CMakePath>
+
+      <!-- 非 Windows 平台没有 VS/Program Files 可探测，交给 PATH 里的 cmake -->
+      <CMakePath Condition=" '$(CMakePath)' == '' AND '$(__IsWindows)' != 'True' ">cmake</CMakePath>
     </PropertyGroup>
   </Target>
 
@@ -71,7 +74,7 @@
   <!-- Windows SDK 版本：取工具集默认版本，供 clang 的 -isystem 用 -->
   <Target Name="__FindWindowsSDKVersion" DependsOnTargets="__InitEnvironment">
     <PropertyGroup>
-      <QtWindowsSDKVersion Condition=" '$(QtWindowsSDKVersion)' == '' AND $([MSBuild]::IsOSPlatform('Windows')) ">$([Microsoft.Build.Utilities.ToolLocationHelper]::GetLatestSDKTargetPlatformVersion('Windows', '10.0').TrimEnd('.0'))</QtWindowsSDKVersion>
+      <QtWindowsSDKVersion Condition=" '$(QtWindowsSDKVersion)' == '' AND $([MSBuild]::IsOSPlatform('Windows')) ">$([Microsoft.Build.Utilities.ToolLocationHelper]::GetLatestSDKTargetPlatformVersion('Windows', '10.0'))</QtWindowsSDKVersion>
     </PropertyGroup>
   </Target>
 

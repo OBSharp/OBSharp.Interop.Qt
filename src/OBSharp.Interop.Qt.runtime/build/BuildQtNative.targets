@@ -16,22 +16,33 @@
        命令行一律用项列表 + @(...) 展开：属性里拼长命令会在引号/空格上出错，
        而且容易撞上命令行长度限制。 -->
 
-  <!-- 原生库产物路径：本文件多个目标共用，所以在目标里算一次 -->
+  <!-- 原生库产物路径：本文件多个目标共用，所以在目标里算一次。
+       cmake 的落点与文件名都随平台变：
+         Windows：VS 生成器是多配置，库在 <构建树>/<配置>/ 下，文件名 <名字>.dll；
+         Linux / macOS：默认是单配置生成器，库直接落在构建树根，
+         文件名分别是 lib<名字>.so 与 lib<名字>.dylib。 -->
   <Target Name="__InitQtNativePaths" Condition=" '$(QtBuildNative)' == 'true' ">
     <PropertyGroup>
-      <__QtNativeExpectedOutput>$([System.IO.Path]::GetFullPath('$(__QtNativeBuildRoot)$(Configuration)\$(QtNativeName).dll'))</__QtNativeExpectedOutput>
+      <__QtNativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$(QtNativeName).dll</__QtNativeLibraryFileName>
+      <__QtNativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('OSX')) ">lib$(QtNativeName).dylib</__QtNativeLibraryFileName>
+      <__QtNativeLibraryFileName Condition=" '$(__QtNativeLibraryFileName)' == '' ">lib$(QtNativeName).so</__QtNativeLibraryFileName>
+
+      <__QtNativeArtifactsDir Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$([System.IO.Path]::Combine('$(__QtNativeBuildRoot)', '$(Configuration)'))</__QtNativeArtifactsDir>
+      <__QtNativeArtifactsDir Condition=" '$(__QtNativeArtifactsDir)' == '' ">$([System.IO.Path]::NormalizeDirectory('$(__QtNativeBuildRoot)'))</__QtNativeArtifactsDir>
+
+      <__QtNativeExpectedOutput>$([System.IO.Path]::Combine('$(__QtNativeArtifactsDir)', '$(__QtNativeLibraryFileName)'))</__QtNativeExpectedOutput>
     </PropertyGroup>
-    <Message Importance="low" Text="Qt: 原生构建目录 $(__QtNativeBuildRoot)" />
+    <Message Importance="low" Text="Qt: 原生库 $(__QtNativeExpectedOutput)" />
   </Target>
 
   <Target Name="ConfigureQtNative"
           DependsOnTargets="InitializeEnvironment;__InitQtNativePaths;__WriteQtGeneratedModules;__InitQtGeneratePaths"
-          Inputs="@(__QtBindingInput);$(MSBuildProjectDirectory)\CMakeLists.txt;$(__QtBindingRoot)generated-modules.cmake"
+          Inputs="@(__QtBindingInput);$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', 'CMakeLists.txt'));$(__QtBindingRoot)generated-modules.cmake"
           Outputs="$(__QtNativeBuildRoot)CMakeCache.txt"
           Condition=" '$(QtBuildNative)' == 'true' ">
 
-    <Error Condition=" '$(CMakePath)' == '' OR !Exists('$(CMakePath)') "
-           Text="未找到 cmake。请安装 Visual Studio 的 CMake 组件，或用属性 CMakePath 指定完整路径。" />
+    <Error Condition=" '$(CMakePath)' == '' "
+           Text="未找到 cmake。Windows 请安装 Visual Studio 的 CMake 组件；其它平台请确认 PATH 里有 cmake。也可用属性 CMakePath 指定。" />
 
     <MakeDir Directories="$(__QtNativeBuildRoot)" />
 
@@ -47,10 +58,15 @@
       <__QtNativeConfigureArg Include="-S" />
       <__QtNativeConfigureArg Include="&quot;$(MSBuildProjectDirectory)&quot;" />
       <__QtNativeConfigureArg Include="-B" />
-      <__QtNativeConfigureArg Include="&quot;$(__QtNativeBuildRoot.TrimEnd('\'))&quot;" />
-      <__QtNativeConfigureArg Include="-DOBSHARP_GENERATED_ROOT=&quot;$(__QtBindingRoot.TrimEnd('\'))&quot;" />
+      <__QtNativeConfigureArg Include="&quot;$(__QtNativeBuildRoot.Replace('\', '/'))&quot;" />
+      <__QtNativeConfigureArg Include="-DOBSHARP_GENERATED_ROOT=&quot;$(__QtBindingRoot.Replace('\', '/'))&quot;" />
       <__QtNativeConfigureArg Include="-DOBSHARP_RUNTIME_IDENTIFIER=$(QtRuntimeIdentifier)" />
-      <__QtNativeConfigureArg Include="-DCMAKE_PREFIX_PATH=&quot;$(ObsDepsQt6SdkRoot.TrimEnd('\'))&quot;" />
+      <!-- Qt6 路径：Windows / macOS 用 obs-deps 解压出的 SDK；
+           Linux 用发行版 Qt6，交给 cmake 自己找（不传这个变量）。 -->
+      <__QtNativeConfigureArg Include="-DCMAKE_PREFIX_PATH=&quot;$(ObsDepsQt6SdkRoot.Replace('\', '/'))&quot;" Condition=" Exists('$(ObsDepsQt6SdkRoot)') " />
+      <!-- 单配置生成器（Linux / macOS）在配置阶段就要定下构建类型；
+           多配置生成器（Windows 的 VS）在构建阶段决定，会忽略这个变量。 -->
+      <__QtNativeConfigureArg Include="-DCMAKE_BUILD_TYPE=$(Configuration)" Condition=" !$([MSBuild]::IsOSPlatform('Windows')) " />
       <__QtNativeConfigureArg Include="-A" Condition=" '$(__QtNativeGeneratorPlatform)' != '' " />
       <__QtNativeConfigureArg Include="$(__QtNativeGeneratorPlatform)" Condition=" '$(__QtNativeGeneratorPlatform)' != '' " />
     </ItemGroup>
@@ -70,13 +86,13 @@
           AfterTargets="CoreCompile"
           DependsOnTargets="ConfigureQtNative"
           Condition=" '$(QtBuildNative)' == 'true' "
-          Inputs="@(__QtBindingInput);$(MSBuildProjectDirectory)\CMakeLists.txt;$(__QtBindingRoot)generated-modules.cmake"
+          Inputs="@(__QtBindingInput);$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', 'CMakeLists.txt'));$(__QtBindingRoot)generated-modules.cmake"
           Outputs="$(__QtNativeExpectedOutput)">
 
     <ItemGroup>
       <__QtNativeBuildArg Remove="@(__QtNativeBuildArg)" />
       <__QtNativeBuildArg Include="--build" />
-      <__QtNativeBuildArg Include="&quot;$(__QtNativeBuildRoot.TrimEnd('\'))&quot;" />
+      <__QtNativeBuildArg Include="&quot;$(__QtNativeBuildRoot.Replace('\', '/'))&quot;" />
       <__QtNativeBuildArg Include="--config" />
       <__QtNativeBuildArg Include="&quot;$(Configuration)&quot;" />
     </ItemGroup>
@@ -120,7 +136,7 @@
 
     <ItemGroup Condition=" Exists('$(__QtNativeExpectedOutput)') ">
       <ResolvedFileToPublish Include="$(__QtNativeExpectedOutput)">
-        <RelativePath>$(QtNativeName).dll</RelativePath>
+        <RelativePath>$(__QtNativeLibraryFileName)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
     </ItemGroup>

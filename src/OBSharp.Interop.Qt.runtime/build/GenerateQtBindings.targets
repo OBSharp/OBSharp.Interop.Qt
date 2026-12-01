@@ -8,7 +8,7 @@
        MSBuild 的条件与 %() 元数据都不能在求值时调用 File.ReadAllText，因此交给它一次读完再回填。 -->
   <UsingTask TaskName="FilterQtPublicHeaders"
              TaskFactory="RoslynCodeTaskFactory"
-             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+             AssemblyFile="$([MSBuild]::NormalizePath('$(MSBuildToolsPath)', 'Microsoft.Build.Tasks.Core.dll'))">
     <ParameterGroup>
       <Headers ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
       <PublicHeaders ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
@@ -52,12 +52,48 @@
       <__QtGenerateRsp>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)generate.rsp'))</__QtGenerateRsp>
       <__QtBindingStamp>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)generate.stamp'))</__QtBindingStamp>
 
-      <!-- Qt6 的 include 目录：来自 RestoreObsDeps 解压好的 SDK -->
-      <__ObsDepsQt6SdkInclude>$([MSBuild]::NormalizeDirectory('$(ObsDepsQt6SdkRoot)', 'include\'))</__ObsDepsQt6SdkInclude>
+      <!-- Qt6 头文件根目录。两条来源：
+           Windows / macOS：RestoreObsDeps 解压出的 obs-deps SDK 的 include；
+           Linux：发行版 Qt6（RestoreObsDeps 在 Linux 上直接跳过），
+                  见下面先用 qmake6 查、失败再探测的兜底链。
+           任何平台都可以用属性 QtIncludeRoot 直接指定。 -->
+      <__Qt6IncludeRoot Condition=" '$(QtIncludeRoot)' != '' ">$([MSBuild]::NormalizeDirectory('$(QtIncludeRoot)'))</__Qt6IncludeRoot>
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND !$([MSBuild]::IsOSPlatform('Linux')) ">$([MSBuild]::NormalizeDirectory('$(ObsDepsQt6SdkRoot)', 'include'))</__Qt6IncludeRoot>
     </PropertyGroup>
 
-    <Error Condition=" !Exists('$(__ObsDepsQt6SdkInclude)') "
-           Text="未找到 Qt6 头文件目录 $(__ObsDepsQt6SdkInclude)。请确认 RestoreObsDeps 已完成。" />
+    <!-- Linux 用发行版 Qt6：先问 qmake6 要权威路径（发行版布局各不相同，猜不准）。
+         装 qt6-base-dev 时会带上 qmake6；没有就退回下面的常见位置探测。 -->
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(__Qt6IncludeRoot)' == '' "
+          Command="qmake6 -query QT_INSTALL_HEADERS"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="__QtQmakeIncludeOut" />
+      <Output TaskParameter="ExitCode" PropertyName="__QtQmakeExitCode" />
+    </Exec>
+
+    <PropertyGroup>
+      <__QtQmakeIncludePath Condition=" '@(__QtQmakeIncludeOut)' != '' ">@(__QtQmakeIncludeOut)</__QtQmakeIncludePath>
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND '$(__QtQmakeIncludePath)' != '' AND '$(__QtQmakeExitCode)' == '0' AND Exists('$(__QtQmakeIncludePath)\QtCore') ">$([MSBuild]::NormalizeDirectory('$(__QtQmakeIncludePath)'))</__Qt6IncludeRoot>
+
+      <!-- 兜底：Debian 系的多架构目录名由 RID 映射而来 -->
+      <__QtLinuxMultiarch Condition=" '$(QtRuntimeIdentifier)' == 'linux-x64' ">x86_64-linux-gnu</__QtLinuxMultiarch>
+      <__QtLinuxMultiarch Condition=" '$(QtRuntimeIdentifier)' == 'linux-arm64' ">aarch64-linux-gnu</__QtLinuxMultiarch>
+
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/include/$(__QtLinuxMultiarch)/qt6/QtCore') ">/usr/include/$(__QtLinuxMultiarch)/qt6/</__Qt6IncludeRoot>
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/include/qt6/QtCore') ">/usr/include/qt6/</__Qt6IncludeRoot>
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/lib64/qt6/include/QtCore') ">/usr/lib64/qt6/include/</__Qt6IncludeRoot>
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/lib/qt6/include/QtCore') ">/usr/lib/qt6/include/</__Qt6IncludeRoot>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <__QtQmakeIncludeOut Remove="@(__QtQmakeIncludeOut)" />
+    </ItemGroup>
+
+    <Error Condition=" '$(__Qt6IncludeRoot)' == '' OR !Exists('$(__Qt6IncludeRoot)') "
+           Text="未找到 Qt6 头文件目录：$(__Qt6IncludeRoot)。Windows/macOS 请确认 RestoreObsDeps 已完成；Linux 请安装 Qt6 开发包，或用属性 QtIncludeRoot 指定。" />
     <Error Condition=" '@(QtModule)' == '' "
            Text="QtModule 为空：至少需要一个 Qt 模块才能生成绑定。" />
   </Target>
@@ -72,9 +108,9 @@
     <ItemGroup>
       <__QtModuleHeaders Remove="@(__QtModuleHeaders)" />
 
-      <__QtModuleHeaders Include="$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*.h"
-                         Exclude="$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\q*global.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_p.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_impl.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_win.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_mac.h;$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)\*_platform.h"
-                         Condition=" Exists('$(__ObsDepsQt6SdkInclude)Qt%(QtModule.Identity)')" />
+      <__QtModuleHeaders Include="$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*.h"
+                         Exclude="$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\q*global.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_p.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_impl.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_win.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_mac.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_platform.h"
+                         Condition=" Exists('$(__Qt6IncludeRoot)Qt%(QtModule.Identity)')" />
     </ItemGroup>
 
     <PropertyGroup>
@@ -99,17 +135,82 @@
     <Message Importance="high" Text="Qt: 公共头文件：$(__QtPublicHeaderCount) 个" />
 
     <Error Condition=" '@(__QtHeaders)' == '' "
-           Text="没有收集到任何 Qt 公共头文件，请检查 QtModule 与 $(__ObsDepsQt6SdkInclude)。" />
+           Text="没有收集到任何 Qt 公共头文件，请检查 QtModule 与 $(__Qt6IncludeRoot)。" />
   </Target>
 
-  <!-- libclang 参数：语言标准、Qt include、MSVC STL 与 Windows SDK（按系统头传入） -->
+  <!-- libclang 参数：语言标准、Qt include，以及各平台把它们需要的系统头补上。
+       Windows 用 MSVC STL 与 Windows SDK；
+       Linux 需要 libclang 的 resource dir（内建头），由 clang -print-resource-dir 给出；
+       macOS 还需要 SDK sysroot 与目标三元组，都由 xcrun 给出。 -->
   <Target Name="__BuildQtClangArguments" DependsOnTargets="__FilterQtHeaders;InitializeEnvironment">
+
+    <!-- Linux：clang 的 resource dir。生成器内嵌 libclang，靠它找到 stddef.h 等内建头。 -->
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(__QtClangResourceDir)' == '' "
+          Command="clang -print-resource-dir"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="__QtClangResourceOut" />
+      <Output TaskParameter="ExitCode" PropertyName="__QtClangResourceExit" />
+    </Exec>
+
+    <!-- macOS：SDK 根目录与 xcrun 的工具链 resource dir -->
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '$(__QtMacSdkPath)' == '' "
+          Command="xcrun --sdk macosx --show-sdk-path"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="__QtMacSdkOut" />
+      <Output TaskParameter="ExitCode" PropertyName="__QtMacSdkExit" />
+    </Exec>
+
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '$(__QtClangResourceDir)' == '' "
+          Command="xcrun --sdk macosx clang -print-resource-dir"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="__QtClangResourceOut" />
+      <Output TaskParameter="ExitCode" PropertyName="__QtClangResourceExit" />
+    </Exec>
+
+    <PropertyGroup>
+      <__QtClangResourceDir Condition=" '$(__QtClangResourceDir)' == '' AND '@(__QtClangResourceOut)' != '' AND '$(__QtClangResourceExit)' == '0' ">@(__QtClangResourceOut)</__QtClangResourceDir>
+      <__QtMacSdkPath Condition=" '$(__QtMacSdkPath)' == '' AND '@(__QtMacSdkOut)' != '' AND '$(__QtMacSdkExit)' == '0' ">@(__QtMacSdkOut)</__QtMacSdkPath>
+    </PropertyGroup>
+
+    <Error Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(__QtClangResourceDir)' == '' "
+           Text="找不到 clang，无法定位 libclang 的内建头目录。请先安装 Clang。" />
+    <Error Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND ( '$(__QtClangResourceDir)' == '' OR '$(__QtMacSdkPath)' == '' ) "
+           Text="无法通过 xcrun 定位 macOS SDK 或 Clang 内建头目录。" />
+
+    <ItemGroup>
+      <__QtClangResourceOut Remove="@(__QtClangResourceOut)" />
+      <__QtMacSdkOut Remove="@(__QtMacSdkOut)" />
+    </ItemGroup>
+
     <ItemGroup>
       <__QtClangArgLine Remove="@(__QtClangArgLine)" />
       <__QtClangArgLine Include="-std=c++20" />
       <__QtClangArgLine Include="-I" />
-      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(__ObsDepsQt6SdkInclude)'))&quot;" />
+      <__QtClangArgLine Include="&quot;$(__Qt6IncludeRoot.Replace('\', '/'))&quot;" />
 
+      <!-- 非 Windows：libclang 的内建头 -->
+      <__QtClangArgLine Include="-resource-dir" Condition=" '$(__QtClangResourceDir)' != '' " />
+      <__QtClangArgLine Include="&quot;$(__QtClangResourceDir)&quot;" Condition=" '$(__QtClangResourceDir)' != '' " />
+
+      <!-- macOS：SDK sysroot 与目标三元组 -->
+      <__QtClangArgLine Include="-isysroot" Condition=" '$(__QtMacSdkPath)' != '' " />
+      <__QtClangArgLine Include="&quot;$(__QtMacSdkPath)&quot;" Condition=" '$(__QtMacSdkPath)' != '' " />
+      <__QtClangArgLine Include="--target=arm64-apple-darwin" Condition=" '$(QtRuntimeIdentifier)' == 'osx-arm64' " />
+      <__QtClangArgLine Include="--target=x86_64-apple-darwin" Condition=" '$(QtRuntimeIdentifier)' == 'osx-x64' " />
+
+      <!-- Windows：MSVC 兼容选项与两套系统头 -->
       <__QtClangArgLine Include="-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" Condition=" $([System.OperatingSystem]::IsWindows()) " />
       <__QtClangArgLine Include="-fms-compatibility" Condition=" $([System.OperatingSystem]::IsWindows()) " />
       <__QtClangArgLine Include="-fms-extensions" Condition=" $([System.OperatingSystem]::IsWindows()) " />
@@ -138,11 +239,11 @@
       <__QtRspLine Include="@(QtTrimPrefix->'--trim-prefix &quot;%(Identity)&quot;')" />
       <__QtRspLine Include="--namespace &quot;$(QtBindingNamespace)&quot;" />
       <__QtRspLine Include="--native-name &quot;$(QtNativeName)&quot;" />
-      <__QtRspLine Include="--native-output &quot;$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)'))&quot;" />
-      <__QtRspLine Include="--type-define-output &quot;$([System.IO.Path]::GetFullPath('$(__QtTypeDefineDirectory)'))&quot;" />
-      <__QtRspLine Include="--native-method-output &quot;$([System.IO.Path]::GetFullPath('$(__QtNativeMethodDirectory)'))&quot;" />
-      <__QtRspLine Include="--managed-method-output &quot;$([System.IO.Path]::GetFullPath('$(__QtManagedMethodDirectory)'))&quot;" />
-      <__QtRspLine Include="--constant-output &quot;$([System.IO.Path]::GetFullPath('$(__QtConstantDirectory)'))&quot;" />
+      <__QtRspLine Include="--native-output &quot;$(__QtBindingRoot.Replace('\', '/'))&quot;" />
+      <__QtRspLine Include="--type-define-output &quot;$(__QtTypeDefineDirectory.Replace('\', '/'))&quot;" />
+      <__QtRspLine Include="--native-method-output &quot;$(__QtNativeMethodDirectory.Replace('\', '/'))&quot;" />
+      <__QtRspLine Include="--managed-method-output &quot;$(__QtManagedMethodDirectory.Replace('\', '/'))&quot;" />
+      <__QtRspLine Include="--constant-output &quot;$(__QtConstantDirectory.Replace('\', '/'))&quot;" />
       <__QtRspLine Include="--return-string-marshaller &quot;$(QtReturnStringMarshaller)&quot;" />
       <__QtRspLine Include="@(__QtHeaders->'--header &quot;%(FullPath)&quot;')" />
       <__QtRspLine Include="--" />

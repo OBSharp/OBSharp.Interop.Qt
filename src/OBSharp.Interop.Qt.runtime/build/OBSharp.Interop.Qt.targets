@@ -25,7 +25,7 @@
          值保持一致（Debug），只是提前到导入期。 -->
     <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
 
-    <QtRepositoryRoot Condition=" '$(QtRepositoryRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..\..\..'))</QtRepositoryRoot>
+    <QtRepositoryRoot Condition=" '$(QtRepositoryRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..'))</QtRepositoryRoot>
 
     <!-- 目标平台：优先用显式 RuntimeIdentifier，否则取 SDK 默认 RID -->
     <QtRuntimeIdentifier Condition=" '$(QtRuntimeIdentifier)' == '' ">$(RuntimeIdentifier)</QtRuntimeIdentifier>
@@ -44,7 +44,11 @@
     <ObsDepsUrl Condition=" '$(ObsDepsUrl)' == '' ">https://api.github.com/repos/obsproject/obs-deps/releases/tags/$(ObsDepsVersion)</ObsDepsUrl>
 
     <!-- 仓库根缓存：放 Release JSON 与下载好的归档，跨构建复用，clean 不清 -->
-    <ObsDepsCacheRoot Condition=" '$(ObsDepsCacheRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(QtRepositoryRoot)', '.cache\'))</ObsDepsCacheRoot>
+    <ObsDepsCacheRoot Condition=" '$(ObsDepsCacheRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(QtRepositoryRoot)', '.cache'))</ObsDepsCacheRoot>
+
+    <!-- Linux 用发行版 Qt6：Qt6 头文件根目录。留空则按常见布局自动探测
+         （/usr/include/<multiarch>/qt6、/usr/include/qt6、/usr/lib64/qt6/include 等）。
+         Windows / macOS 固定用 obs-deps 解压出的 SDK，忽略此项。 -->
   </PropertyGroup>
 
   <!-- =========================== 2. 派生路径 =========================== -->
@@ -52,13 +56,13 @@
     <!-- 中间目录根用 BaseIntermediateOutputPath 再拼「配置_RID」，与 SDK 的 obj
          布局一致。不能用 IntermediateOutputPath：Restore 阶段它不含 RID 段，
          会和 Build 阶段落到不同目录，导致每次构建都重新生成。 -->
-    <__QtIntermediateRoot>$([System.IO.Path]::GetFullPath('$(BaseIntermediateOutputPath)$(Configuration.ToLowerInvariant())_$(QtRuntimeIdentifier)\'))</__QtIntermediateRoot>
+    <__QtIntermediateRoot>$([MSBuild]::NormalizeDirectory('$(BaseIntermediateOutputPath)', '$(Configuration.ToLowerInvariant())_$(QtRuntimeIdentifier)'))</__QtIntermediateRoot>
 
     <!-- 绑定生成物：C# 绑定、shim 源码、PCH、CMake 清单 -->
-    <__QtBindingRoot>$(__QtIntermediateRoot)qt-bindings\</__QtBindingRoot>
+    <__QtBindingRoot>$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'qt-bindings'))</__QtBindingRoot>
 
     <!-- 原生库的 cmake 构建树与产物 -->
-    <__QtNativeBuildRoot>$(__QtIntermediateRoot)qt-native\</__QtNativeBuildRoot>
+    <__QtNativeBuildRoot>$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'qt-native'))</__QtNativeBuildRoot>
 
     <!-- obs-deps 资产名里各平台的架构写法不同（Windows x64、macOS x86_64） -->
     <ObsDepsQt6SdkArch Condition=" $([MSBuild]::IsOSPlatform(`OSX`)) ">x86_64</ObsDepsQt6SdkArch>
@@ -67,7 +71,7 @@
     <ObsDepsQt6SdkName>obs-deps-qt6-$(ObsDepsVersion)-$(ObsDepsQt6SdkArch)</ObsDepsQt6SdkName>
 
     <!-- 解压位置放 obj 下，由 clean 统一清掉；归档本身留在 .cache -->
-    <ObsDepsQt6SdkRoot Condition=" '$(ObsDepsQt6SdkRoot)' == '' ">$([System.IO.Path]::GetFullPath('$(__QtIntermediateRoot)obs-deps\$(ObsDepsQt6SdkName)\'))</ObsDepsQt6SdkRoot>
+    <ObsDepsQt6SdkRoot Condition=" '$(ObsDepsQt6SdkRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'obs-deps', '$(ObsDepsQt6SdkName)'))</ObsDepsQt6SdkRoot>
     <ObsDepsQt6SdkConfig>$([System.IO.Path]::GetFullPath('$(ObsDepsQt6SdkRoot)lib\cmake\Qt6\Qt6Config.cmake'))</ObsDepsQt6SdkConfig>
   </PropertyGroup>
 
