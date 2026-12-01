@@ -208,24 +208,34 @@
       <__QtMacSdkOut Remove="@(__QtMacSdkOut)" />
     </ItemGroup>
 
+    <PropertyGroup>
+      <!-- 响应文件里一行一个参数；带值的选项写成「-选项 "值"」一行。
+           这里先把要传给 clang 的路径统一转成正斜杠，并加好引号。 -->
+      <__QtClangIncludePath>$(__Qt6IncludeRoot.Replace('\', '/'))</__QtClangIncludePath>
+      <__QtQt6FrameworksPath>$(__QtQt6FrameworksDir.Replace('\', '/'))</__QtQt6FrameworksPath>
+
+      <__QtMsvcIncludePath Condition=" '$(MSVCRoot)' != '' ">$([System.IO.Path]::GetFullPath('$(MSVCRoot)include'))</__QtMsvcIncludePath>
+      <__QtMsvcIncludePath Condition=" '$(__QtMsvcIncludePath)' != '' ">$(__QtMsvcIncludePath.Replace('\', '/'))</__QtMsvcIncludePath>
+
+      <__QtWindowsSdkIncludeDir Condition=" '$(WindowsSDKRoot)' != '' ">$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)'))</__QtWindowsSdkIncludeDir>
+      <__QtWindowsSdkIncludeDir Condition=" '$(__QtWindowsSdkIncludeDir)' != '' ">$(__QtWindowsSdkIncludeDir.Replace('\', '/'))</__QtWindowsSdkIncludeDir>
+    </PropertyGroup>
+
     <ItemGroup>
       <__QtClangArgLine Remove="@(__QtClangArgLine)" />
       <__QtClangArgLine Include="-std=c++20" />
+
       <!-- Qt 头文件搜索路径：include 布局给 -I；framework 布局再加 -F（<QtCore/...> 按框架名解析）。
            两者不互斥：obs-deps 的 macOS 包同时带 include 与 framework，像
            <QtUiPlugin/customwidget.h> 这类没有对应 framework 的头只能靠 -I 找到。 -->
-      <__QtClangArgLine Include="-I" Condition=" Exists('$(__Qt6IncludeRoot)') " />
-      <__QtClangArgLine Include="&quot;$(__Qt6IncludeRoot.Replace('\', '/'))&quot;" Condition=" Exists('$(__Qt6IncludeRoot)') " />
-      <__QtClangArgLine Include="-F" Condition=" '$(__QtQt6Layout)' == 'framework' " />
-      <__QtClangArgLine Include="&quot;$(__QtQt6FrameworksDir.Replace('\', '/'))&quot;" Condition=" '$(__QtQt6Layout)' == 'framework' " />
+      <__QtClangArgLine Include="-I &quot;$(__QtClangIncludePath)&quot;" Condition=" Exists('$(__Qt6IncludeRoot)') " />
+      <__QtClangArgLine Include="-F &quot;$(__QtQt6FrameworksPath)&quot;" Condition=" '$(__QtQt6Layout)' == 'framework' " />
 
       <!-- 非 Windows：libclang 的内建头 -->
-      <__QtClangArgLine Include="-resource-dir" Condition=" '$(__QtClangResourceDir)' != '' " />
-      <__QtClangArgLine Include="&quot;$(__QtClangResourceDir)&quot;" Condition=" '$(__QtClangResourceDir)' != '' " />
+      <__QtClangArgLine Include="-resource-dir &quot;$(__QtClangResourceDir)&quot;" Condition=" '$(__QtClangResourceDir)' != '' " />
 
       <!-- macOS：SDK sysroot 与目标三元组 -->
-      <__QtClangArgLine Include="-isysroot" Condition=" '$(__QtMacSdkPath)' != '' " />
-      <__QtClangArgLine Include="&quot;$(__QtMacSdkPath)&quot;" Condition=" '$(__QtMacSdkPath)' != '' " />
+      <__QtClangArgLine Include="-isysroot &quot;$(__QtMacSdkPath)&quot;" Condition=" '$(__QtMacSdkPath)' != '' " />
       <__QtClangArgLine Include="--target=arm64-apple-darwin" Condition=" '$(QtRuntimeIdentifier)' == 'osx-arm64' " />
       <__QtClangArgLine Include="--target=x86_64-apple-darwin" Condition=" '$(QtRuntimeIdentifier)' == 'osx-x64' " />
 
@@ -234,20 +244,16 @@
       <__QtClangArgLine Include="-fms-compatibility" Condition=" $([System.OperatingSystem]::IsWindows()) " />
       <__QtClangArgLine Include="-fms-extensions" Condition=" $([System.OperatingSystem]::IsWindows()) " />
 
-      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(MSVCRoot)' != '' " />
-      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(MSVCRoot)include'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(MSVCRoot)' != '' " />
-
-      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
-      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)\ucrt'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
-      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
-      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)\shared'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
-      <__QtClangArgLine Include="-isystem" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
-      <__QtClangArgLine Include="&quot;$([System.IO.Path]::GetFullPath('$(WindowsSDKRoot)Include\$(QtWindowsSDKVersion)\um'))&quot;" Condition=" $([System.OperatingSystem]::IsWindows()) AND '$(WindowsSDKRoot)' != '' " />
+      <__QtClangArgLine Include="-isystem &quot;$(__QtMsvcIncludePath)&quot;" Condition=" '$(__QtMsvcIncludePath)' != '' " />
+      <__QtClangArgLine Include="-isystem &quot;$(__QtWindowsSdkIncludeDir)/ucrt&quot;" Condition=" '$(__QtWindowsSdkIncludeDir)' != '' " />
+      <__QtClangArgLine Include="-isystem &quot;$(__QtWindowsSdkIncludeDir)/shared&quot;" Condition=" '$(__QtWindowsSdkIncludeDir)' != '' " />
+      <__QtClangArgLine Include="-isystem &quot;$(__QtWindowsSdkIncludeDir)/um&quot;" Condition=" '$(__QtWindowsSdkIncludeDir)' != '' " />
     </ItemGroup>
-  </Target>
 
   <!-- 响应文件：一行一个参数。带值的选项与每个头文件各占一行；
        生成器选项与全部头文件之后单独一行分隔符，其后每行一个原样交给 clang 的参数。 -->
+  </Target>
+
   <Target Name="__WriteQtGenerateRsp" DependsOnTargets="__BuildQtClangArguments">
     <MakeDir Directories="$(__QtTypeDefineDirectory);$(__QtNativeMethodDirectory);$(__QtManagedMethodDirectory);$(__QtConstantDirectory)" />
 
