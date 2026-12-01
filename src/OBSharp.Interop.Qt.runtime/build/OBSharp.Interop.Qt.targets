@@ -57,6 +57,9 @@
          布局一致。不能用 IntermediateOutputPath：Restore 阶段它不含 RID 段，
          会和 Build 阶段落到不同目录，导致每次构建都重新生成。 -->
     <__QtIntermediateRoot>$([MSBuild]::NormalizeDirectory('$(BaseIntermediateOutputPath)', '$(Configuration.ToLowerInvariant())_$(QtRuntimeIdentifier)'))</__QtIntermediateRoot>
+    <!-- 文件系统中的目录分隔符：Windows 是 \、Unix 是 /。
+         用于必须拼文件路径的地方（glob 模式、目录后缀）；在 Unix 上写死 \ 是不成立的。 -->
+    <__QtSlash>$([System.IO.Path]::DirectorySeparatorChar)</__QtSlash>
 
     <!-- 绑定生成物：C# 绑定、shim 源码、PCH、CMake 清单 -->
     <__QtBindingRoot>$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'qt-bindings'))</__QtBindingRoot>
@@ -72,7 +75,7 @@
 
     <!-- 解压位置放 obj 下，由 clean 统一清掉；归档本身留在 .cache -->
     <ObsDepsQt6SdkRoot Condition=" '$(ObsDepsQt6SdkRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'obs-deps', '$(ObsDepsQt6SdkName)'))</ObsDepsQt6SdkRoot>
-    <ObsDepsQt6SdkConfig>$([System.IO.Path]::GetFullPath('$(ObsDepsQt6SdkRoot)lib\cmake\Qt6\Qt6Config.cmake'))</ObsDepsQt6SdkConfig>
+    <ObsDepsQt6SdkConfig>$([MSBuild]::NormalizePath('$(ObsDepsQt6SdkRoot)', 'lib', 'cmake', 'Qt6', 'Qt6Config.cmake'))</ObsDepsQt6SdkConfig>
   </PropertyGroup>
 
   <!-- ============================== 3. 项 ============================== -->

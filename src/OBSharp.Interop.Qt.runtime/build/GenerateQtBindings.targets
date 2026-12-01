@@ -44,10 +44,10 @@
   <!-- 生成器输出子目录与响应文件路径：本文件内多个目标共用，所以在目标里算一次 -->
   <Target Name="__InitQtGeneratePaths" DependsOnTargets="RestoreObsDeps">
     <PropertyGroup>
-      <__QtTypeDefineDirectory>$(__QtBindingRoot)type_define\</__QtTypeDefineDirectory>
-      <__QtNativeMethodDirectory>$(__QtBindingRoot)native_method\</__QtNativeMethodDirectory>
-      <__QtManagedMethodDirectory>$(__QtBindingRoot)managed_method\</__QtManagedMethodDirectory>
-      <__QtConstantDirectory>$(__QtBindingRoot)constant\</__QtConstantDirectory>
+      <__QtTypeDefineDirectory>$([MSBuild]::NormalizeDirectory('$(__QtBindingRoot)', 'type_define'))</__QtTypeDefineDirectory>
+      <__QtNativeMethodDirectory>$([MSBuild]::NormalizeDirectory('$(__QtBindingRoot)', 'native_method'))</__QtNativeMethodDirectory>
+      <__QtManagedMethodDirectory>$([MSBuild]::NormalizeDirectory('$(__QtBindingRoot)', 'managed_method'))</__QtManagedMethodDirectory>
+      <__QtConstantDirectory>$([MSBuild]::NormalizeDirectory('$(__QtBindingRoot)', 'constant'))</__QtConstantDirectory>
 
       <__QtGenerateRsp>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)generate.rsp'))</__QtGenerateRsp>
       <__QtBindingStamp>$([System.IO.Path]::GetFullPath('$(__QtBindingRoot)generate.stamp'))</__QtBindingStamp>
@@ -76,7 +76,7 @@
 
     <PropertyGroup>
       <__QtQmakeIncludePath Condition=" '@(__QtQmakeIncludeOut)' != '' ">@(__QtQmakeIncludeOut)</__QtQmakeIncludePath>
-      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND '$(__QtQmakeIncludePath)' != '' AND '$(__QtQmakeExitCode)' == '0' AND Exists('$(__QtQmakeIncludePath)\QtCore') ">$([MSBuild]::NormalizeDirectory('$(__QtQmakeIncludePath)'))</__Qt6IncludeRoot>
+      <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND '$(__QtQmakeIncludePath)' != '' AND '$(__QtQmakeExitCode)' == '0' AND Exists('$(__QtQmakeIncludePath)$(__QtSlash)QtCore') ">$([MSBuild]::NormalizeDirectory('$(__QtQmakeIncludePath)'))</__Qt6IncludeRoot>
 
       <!-- 兜底：Debian 系的多架构目录名由 RID 映射而来 -->
       <__QtLinuxMultiarch Condition=" '$(QtRuntimeIdentifier)' == 'linux-x64' ">x86_64-linux-gnu</__QtLinuxMultiarch>
@@ -86,6 +86,14 @@
       <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/include/qt6/QtCore') ">/usr/include/qt6/</__Qt6IncludeRoot>
       <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/lib64/qt6/include/QtCore') ">/usr/lib64/qt6/include/</__Qt6IncludeRoot>
       <__Qt6IncludeRoot Condition=" '$(__Qt6IncludeRoot)' == '' AND Exists('/usr/lib/qt6/include/QtCore') ">/usr/lib/qt6/include/</__Qt6IncludeRoot>
+
+      <!-- 布局判定：obs-deps 的 Qt 有两种布局 ——
+           include 布局（QtCore/QtCore 是模块头文件，头文件在 QtCore/*.h）；
+           framework 布局（lib/QtCore.framework，头文件在 .framework/Headers 下）。
+           Linux 发行版固定是 include 布局。 -->
+      <__QtQt6Layout>include</__QtQt6Layout>
+      <__QtQt6FrameworksDir Condition=" Exists('$(ObsDepsQt6SdkRoot)lib$(__QtSlash)QtCore.framework') ">$([MSBuild]::NormalizeDirectory('$(ObsDepsQt6SdkRoot)', 'lib'))</__QtQt6FrameworksDir>
+      <__QtQt6Layout Condition=" '$(__QtQt6FrameworksDir)' != '' AND !Exists('$(__Qt6IncludeRoot)QtCore$(__QtSlash)QtCore') ">framework</__QtQt6Layout>
     </PropertyGroup>
 
     <ItemGroup>
@@ -108,9 +116,15 @@
     <ItemGroup>
       <__QtModuleHeaders Remove="@(__QtModuleHeaders)" />
 
-      <__QtModuleHeaders Include="$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*.h"
-                         Exclude="$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\q*global.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_p.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_impl.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_win.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_mac.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)\*_platform.h"
-                         Condition=" Exists('$(__Qt6IncludeRoot)Qt%(QtModule.Identity)')" />
+      <!-- include 布局：<include>/Qt<模块>/*.h -->
+      <__QtModuleHeaders Include="$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)*.h"
+                         Exclude="$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)q*global.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)*_p.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)*_impl.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)*_win.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)*_mac.h;$(__Qt6IncludeRoot)Qt%(QtModule.Identity)$(__QtSlash)*_platform.h"
+                         Condition=" '$(__QtQt6Layout)' == 'include' AND Exists('$(__Qt6IncludeRoot)Qt%(QtModule.Identity)') " />
+
+      <!-- framework 布局：<lib>/Qt<模块>.framework/Headers/*.h -->
+      <__QtModuleHeaders Include="$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)*.h"
+                         Exclude="$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)q*global.h;$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)*_p.h;$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)*_impl.h;$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)*_win.h;$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)*_mac.h;$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework$(__QtSlash)Headers$(__QtSlash)*_platform.h"
+                         Condition=" '$(__QtQt6Layout)' == 'framework' AND Exists('$(__QtQt6FrameworksDir)Qt%(QtModule.Identity).framework') " />
     </ItemGroup>
 
     <PropertyGroup>
@@ -197,8 +211,11 @@
     <ItemGroup>
       <__QtClangArgLine Remove="@(__QtClangArgLine)" />
       <__QtClangArgLine Include="-std=c++20" />
-      <__QtClangArgLine Include="-I" />
-      <__QtClangArgLine Include="&quot;$(__Qt6IncludeRoot.Replace('\', '/'))&quot;" />
+      <!-- Qt 头文件搜索路径：include 布局给 -I；framework 布局给 -F（工具链按框架名解析 <QtCore/...>） -->
+      <__QtClangArgLine Include="-I" Condition=" '$(__QtQt6Layout)' == 'include' " />
+      <__QtClangArgLine Include="&quot;$(__Qt6IncludeRoot.Replace('\', '/'))&quot;" Condition=" '$(__QtQt6Layout)' == 'include' " />
+      <__QtClangArgLine Include="-F" Condition=" '$(__QtQt6Layout)' == 'framework' " />
+      <__QtClangArgLine Include="&quot;$(__QtQt6FrameworksDir.Replace('\', '/'))&quot;" Condition=" '$(__QtQt6Layout)' == 'framework' " />
 
       <!-- 非 Windows：libclang 的内建头 -->
       <__QtClangArgLine Include="-resource-dir" Condition=" '$(__QtClangResourceDir)' != '' " />

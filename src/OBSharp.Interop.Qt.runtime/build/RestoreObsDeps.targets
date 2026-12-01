@@ -1,4 +1,44 @@
 <Project>
+
+  <!-- 内联任务：把 PowerShell 输出的 CSV（name,url,digest）解析成资产项。
+       直接在 MSBuild 表达式里 Split 并取下标，遇到空行或字段不全的行会抛
+       MSB4184（索引越界），因此交给任务按行校验。 -->
+  <UsingTask TaskName="ParseObsDepsAssets"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$([MSBuild]::NormalizePath('$(MSBuildToolsPath)', 'Microsoft.Build.Tasks.Core.dll'))">
+    <ParameterGroup>
+      <Lines ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Assets ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Using Namespace="Microsoft.Build.Utilities" />
+      <Code Type="Fragment" Language="cs">
+        var assets = new List&lt;ITaskItem&gt;();
+        foreach (var line in Lines)
+        {
+            // 跳过空行：PowerShell 输出的末尾空行会让 Split 少一段
+            string text = line.ItemSpec;
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            // 至少要有 name、url、digest 三段；字段里没有逗号，CSV 引号只需去掉
+            string[] parts = text.Split(',');
+            if (parts.Length &lt; 3)
+                continue;
+
+            var item = new TaskItem(parts[0].Trim().Trim('&quot;'));
+            item.SetMetadata("Url", parts[1].Trim().Trim('&quot;'));
+            item.SetMetadata("Digest", parts[2].Trim().Trim('&quot;'));
+            assets.Add(item);
+        }
+
+        Assets = assets.ToArray();
+      </Code>
+    </Task>
+  </UsingTask>
   <!-- obs-deps 依赖包的下载、校验与解压。
        配置项与跨文件路径（ObsDepsUrl、ObsDepsCacheRoot、ObsDepsQt6SdkArch、ObsDepsQt6SdkName、
        ObsDepsQt6SdkRoot、ObsDepsQt6SdkConfig、__QtIntermediateRoot）都定义在
@@ -106,11 +146,11 @@
       <Output TaskParameter="ConsoleOutput" ItemName="__PowerShellOutput" />
     </Exec>
 
+    <ParseObsDepsAssets Lines="@(__PowerShellOutput)">
+      <Output TaskParameter="Assets" ItemName="ObsDepsAsset" />
+    </ParseObsDepsAssets>
+
     <ItemGroup>
-      <ObsDepsAsset
-        Include="$([System.String]::new('%(__PowerShellOutput.Identity)').Split(',')[0].Trim('&quot;'))"
-        Url="$([System.String]::new('%(__PowerShellOutput.Identity)').Split(',')[1].Trim('&quot;'))"
-        Digest="$([System.String]::new('%(__PowerShellOutput.Identity)').Split(',')[2].Trim('&quot;'))" />
       <__PowerShellOutput Remove="@(__PowerShellOutput)" />
       <__ObsDepsJsonLine Remove="@(__ObsDepsJsonLine)" />
     </ItemGroup>

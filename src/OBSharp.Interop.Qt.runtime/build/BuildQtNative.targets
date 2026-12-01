@@ -28,7 +28,7 @@
       <__QtNativeLibraryFileName Condition=" '$(__QtNativeLibraryFileName)' == '' ">lib$(QtNativeName).so</__QtNativeLibraryFileName>
 
       <__QtNativeArtifactsDir Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$([System.IO.Path]::Combine('$(__QtNativeBuildRoot)', '$(Configuration)'))</__QtNativeArtifactsDir>
-      <__QtNativeArtifactsDir Condition=" '$(__QtNativeArtifactsDir)' == '' ">$([System.IO.Path]::NormalizeDirectory('$(__QtNativeBuildRoot)'))</__QtNativeArtifactsDir>
+      <__QtNativeArtifactsDir Condition=" '$(__QtNativeArtifactsDir)' == '' ">$(__QtNativeBuildRoot)</__QtNativeArtifactsDir>
 
       <__QtNativeExpectedOutput>$([System.IO.Path]::Combine('$(__QtNativeArtifactsDir)', '$(__QtNativeLibraryFileName)'))</__QtNativeExpectedOutput>
     </PropertyGroup>
