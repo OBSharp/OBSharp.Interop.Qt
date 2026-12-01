@@ -67,6 +67,11 @@
       <!-- 单配置生成器（Linux / macOS）在配置阶段就要定下构建类型；
            多配置生成器（Windows 的 VS）在构建阶段决定，会忽略这个变量。 -->
       <__QtNativeConfigureArg Include="-DCMAKE_BUILD_TYPE=$(Configuration)" Condition=" !$([MSBuild]::IsOSPlatform('Windows')) " />
+      <!-- macOS：obs-deps 的 Qt 只带单一架构切片，而 GitHub 的 macos-26 运行器是 Apple Silicon。
+           不指定架构时 clang 会按宿主 arm64 编译，链接 osx-x64 的 Qt 时全是未定义符号，
+           所以按 RID 显式给 CMake 目标架构（-D 在配置之前生效，晚设会赶不上编译器探测）。 -->
+      <__QtNativeConfigureArg Include="-DCMAKE_OSX_ARCHITECTURES=x86_64" Condition=" '$(QtRuntimeIdentifier)' == 'osx-x64' " />
+      <__QtNativeConfigureArg Include="-DCMAKE_OSX_ARCHITECTURES=arm64" Condition=" '$(QtRuntimeIdentifier)' == 'osx-arm64' " />
       <__QtNativeConfigureArg Include="-A" Condition=" '$(__QtNativeGeneratorPlatform)' != '' " />
       <__QtNativeConfigureArg Include="$(__QtNativeGeneratorPlatform)" Condition=" '$(__QtNativeGeneratorPlatform)' != '' " />
     </ItemGroup>
