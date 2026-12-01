@@ -211,9 +211,11 @@
     <ItemGroup>
       <__QtClangArgLine Remove="@(__QtClangArgLine)" />
       <__QtClangArgLine Include="-std=c++20" />
-      <!-- Qt 头文件搜索路径：include 布局给 -I；framework 布局给 -F（工具链按框架名解析 <QtCore/...>） -->
-      <__QtClangArgLine Include="-I" Condition=" '$(__QtQt6Layout)' == 'include' " />
-      <__QtClangArgLine Include="&quot;$(__Qt6IncludeRoot.Replace('\', '/'))&quot;" Condition=" '$(__QtQt6Layout)' == 'include' " />
+      <!-- Qt 头文件搜索路径：include 布局给 -I；framework 布局再加 -F（<QtCore/...> 按框架名解析）。
+           两者不互斥：obs-deps 的 macOS 包同时带 include 与 framework，像
+           <QtUiPlugin/customwidget.h> 这类没有对应 framework 的头只能靠 -I 找到。 -->
+      <__QtClangArgLine Include="-I" Condition=" Exists('$(__Qt6IncludeRoot)') " />
+      <__QtClangArgLine Include="&quot;$(__Qt6IncludeRoot.Replace('\', '/'))&quot;" Condition=" Exists('$(__Qt6IncludeRoot)') " />
       <__QtClangArgLine Include="-F" Condition=" '$(__QtQt6Layout)' == 'framework' " />
       <__QtClangArgLine Include="&quot;$(__QtQt6FrameworksDir.Replace('\', '/'))&quot;" Condition=" '$(__QtQt6Layout)' == 'framework' " />
 
