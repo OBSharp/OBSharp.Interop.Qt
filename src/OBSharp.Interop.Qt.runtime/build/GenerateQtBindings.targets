@@ -249,10 +249,10 @@
       <__QtClangArgLine Include="-isystem &quot;$(__QtWindowsSdkIncludeDir)/shared&quot;" Condition=" '$(__QtWindowsSdkIncludeDir)' != '' " />
       <__QtClangArgLine Include="-isystem &quot;$(__QtWindowsSdkIncludeDir)/um&quot;" Condition=" '$(__QtWindowsSdkIncludeDir)' != '' " />
     </ItemGroup>
+  </Target>
 
   <!-- 响应文件：一行一个参数。带值的选项与每个头文件各占一行；
        生成器选项与全部头文件之后单独一行分隔符，其后每行一个原样交给 clang 的参数。 -->
-  </Target>
 
   <Target Name="__WriteQtGenerateRsp" DependsOnTargets="__BuildQtClangArguments">
     <MakeDir Directories="$(__QtTypeDefineDirectory);$(__QtNativeMethodDirectory);$(__QtManagedMethodDirectory);$(__QtConstantDirectory)" />

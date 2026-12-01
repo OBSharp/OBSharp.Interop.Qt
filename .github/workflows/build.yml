@@ -163,9 +163,15 @@ jobs:
         run: dotnet restore --graph --artifacts-path artifacts --runtime ${{ matrix.rid }}
 
       - name: 构建
+        # 构建阶段同样会跑 RestoreObsDeps（还原用 Debug、构建用 Release，中间目录不同），
+        # 带上 token 才不会撞上 GitHub API 的匿名限流。
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: dotnet build --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore
 
       - name: 打包
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: dotnet pack ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build --include-symbols --include-source
 
       - name: 收集 NuGet 包

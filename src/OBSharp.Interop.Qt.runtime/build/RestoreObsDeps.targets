@@ -65,6 +65,11 @@
 
       <__ObsDepsQt6SdkReady>false</__ObsDepsQt6SdkReady>
       <__ObsDepsQt6SdkReady Condition=" Exists('$(ObsDepsQt6SdkConfig)') ">true</__ObsDepsQt6SdkReady>
+      <!-- 归档就绪：仓库根缓存或本次中间目录里已有归档，直接复用。 -->
+      <!-- 清单只用来取下载地址与 digest；命中缓存时不该再去调 GitHub API，
+           未认证限流 60 次/小时/IP，白调一次就可能让整个构建失败。 -->
+      <__ObsDepsQt6ArchiveReady>false</__ObsDepsQt6ArchiveReady>
+      <__ObsDepsQt6ArchiveReady Condition=" Exists('$(__ObsDepsQt6CachedArchive)') OR Exists('$(__ObsDepsQt6LocalArchive)') ">true</__ObsDepsQt6ArchiveReady>
     </PropertyGroup>
 
     <MakeDir Directories="$(__QtIntermediateRoot);$(ObsDepsCacheRoot)" />
@@ -73,15 +78,16 @@
   版本=$(ObsDepsVersion) 平台=$(__ObsDepsQt6ArchivePlatform) 架构=$(ObsDepsQt6SdkArch)
   归档=$(__ObsDepsQt6ArchiveFileName)
   已解压 SDK=$(ObsDepsQt6SdkRoot)（$(__ObsDepsQt6SdkReady)）
-  归档缓存=$(__ObsDepsQt6CachedArchive)（$([System.IO.File]::Exists('$(__ObsDepsQt6CachedArchive)'))）" />
+  归档缓存=$(__ObsDepsQt6CachedArchive)（$([System.IO.File]::Exists('$(__ObsDepsQt6CachedArchive)'))）
+  归档就绪=$(__ObsDepsQt6ArchiveReady)" />
   </Target>
 
-  <!-- Release 清单：SDK 已解压时完全不需要它；
+  <!-- Release 清单：归档已就绪或 SDK 已解压时完全不需要它；
         需要时先复用仓库根缓存的 JSON，再走 curl。限流顺序：
         GITHUB_TOKEN / GH_TOKEN 认证优先，其次匿名。 -->
   <Target
     Name="__DownloadObsDepsManifest"
-    Condition=" !$([System.OperatingSystem]::IsLinux()) AND !Exists('$(ObsDepsQt6SdkConfig)') "
+    Condition=" !$([System.OperatingSystem]::IsLinux()) AND !Exists('$(ObsDepsQt6SdkConfig)') AND '$(__ObsDepsQt6ArchiveReady)' != 'true' "
     DependsOnTargets="EnsureCurl;__InitObsDepsPaths">
 
     <PropertyGroup>
@@ -114,11 +120,6 @@
     <Error Condition=" '$(__ObsDepsManifestValid)' == 'false' AND ( '$(__CurlDownloadExitCode)' != '0' OR !Exists('$(__ObsDepsManifestPath)') ) "
            Text="下载 obs-deps Release 清单失败（curl 退出码 $(__CurlDownloadExitCode)）。未认证请求限流为 60 次/小时/IP，请设置 GITHUB_TOKEN 或 GH_TOKEN 后重试。地址：$(ObsDepsUrl)" />
 
-    <!-- 下载成功的 JSON 回填到仓库根缓存，后续构建直接复用 -->
-    <Copy SourceFiles="$(__ObsDepsManifestPath)"
-          DestinationFiles="$(__ObsDepsCachedManifest)"
-          Condition=" '$(__ObsDepsManifestValid)' == 'false' AND Exists('$(__ObsDepsManifestPath)') AND Exists('$(ObsDepsCacheRoot)') " />
-
     <ItemGroup>
       <__CurlArgument Remove="@(__CurlArgument)" />
     </ItemGroup>
@@ -126,7 +127,7 @@
 
   <Target
     Name="__ParseObsDepsManifest"
-    Condition=" !$([System.OperatingSystem]::IsLinux()) AND !Exists('$(ObsDepsQt6SdkConfig)') "
+    Condition=" !$([System.OperatingSystem]::IsLinux()) AND !Exists('$(ObsDepsQt6SdkConfig)') AND '$(__ObsDepsQt6ArchiveReady)' != 'true' "
     DependsOnTargets="__DownloadObsDepsManifest;EnsurePowerShell">
 
     <ItemGroup>
@@ -157,6 +158,10 @@
 
     <Error Condition=" '@(ObsDepsAsset)' == '' "
            Text="解析 obs-deps Release 清单失败：没有取到任何资产。JSON 无效或 GitHub 返回了限流错误。" />
+    <!-- 解析成功才回填仓库根缓存：限流或错误响应写进 .cache 会被下次构建当成有效清单 -->
+    <Copy SourceFiles="$(__ObsDepsManifestPath)"
+          DestinationFiles="$(__ObsDepsCachedManifest)"
+          Condition=" '@(ObsDepsAsset)' != '' AND !Exists('$(__ObsDepsCachedManifest)') AND Exists('$(ObsDepsCacheRoot)') " />
   </Target>
 
   <!-- 下载 Qt6 归档：顺序为「仓库根缓存 → obj 里已有的 → 才真正下载」，
@@ -164,39 +169,33 @@
   <Target
     Name="__DownloadObsDepsQt6"
     Condition=" !$([System.OperatingSystem]::IsLinux()) AND !Exists('$(ObsDepsQt6SdkConfig)') "
-    DependsOnTargets="__ParseObsDepsManifest">
+    DependsOnTargets="__InitObsDepsPaths;__ParseObsDepsManifest">
 
-    <ItemGroup>
+    <!-- 归档就绪（缓存命中，或上次构建留下的）：拷进本次构建目录就完成，
+         地址与 digest 都不需要，所以上面的清单下载与解析已被跳过。 -->
+    <Copy SourceFiles="$(__ObsDepsQt6CachedArchive)"
+          DestinationFiles="$(__ObsDepsQt6LocalArchive)"
+          Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'true' AND !Exists('$(__ObsDepsQt6LocalArchive)') " />
+
+    <Message Importance="high" Text="Qt: 复用本地归档 $(__ObsDepsQt6LocalArchive)" Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'true' " />
+    <Message Importance="high" Text="Qt: 下载 $(__ObsDepsQt6ArchiveFileName)（本地缓存未命中，约 250MB）" Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' " />
+
+    <!-- 未命中缓存才需要清单里的资产：下载地址与 digest 都从它取 -->
+    <ItemGroup Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' ">
       <ObsDepsQt6Asset Include="@(ObsDepsAsset)"
                        Condition=" '%(ObsDepsAsset.Identity)' == '$(__ObsDepsQt6ArchiveFileName)' " />
     </ItemGroup>
 
-    <Error Condition=" '@(ObsDepsQt6Asset)' == '' "
+    <Error Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' AND '@(ObsDepsQt6Asset)' == '' "
            Text="在 obs-deps Release $(ObsDepsVersion) 中找不到 $(__ObsDepsQt6ArchiveFileName)。" />
 
-    <ItemGroup>
+    <ItemGroup Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' ">
       <ObsDepsArchive Include="$(__ObsDepsQt6LocalArchive)"
                       Url="%(ObsDepsQt6Asset.Url)"
                       Digest="%(ObsDepsQt6Asset.Digest)" />
     </ItemGroup>
 
-    <PropertyGroup>
-      <__ObsDepsQt6ArchiveReady>false</__ObsDepsQt6ArchiveReady>
-
-      <!-- 仓库根缓存命中：直接拷到本次构建的 obj -->
-      <__ObsDepsQt6ArchiveReady Condition=" Exists('$(__ObsDepsQt6CachedArchive)') ">true</__ObsDepsQt6ArchiveReady>
-    </PropertyGroup>
-
-    <Copy SourceFiles="$(__ObsDepsQt6CachedArchive)"
-          DestinationFiles="$(__ObsDepsQt6LocalArchive)"
-          Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'true' AND !Exists('$(__ObsDepsQt6LocalArchive)') " />
-
-    <!-- 本次构建目录里已有归档（例如上次中断后续跑）也算就绪 -->
-    <PropertyGroup>
-      <__ObsDepsQt6ArchiveReady Condition=" Exists('$(__ObsDepsQt6LocalArchive)') ">true</__ObsDepsQt6ArchiveReady>
-    </PropertyGroup>
-
-    <ItemGroup Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'false' ">
+    <ItemGroup Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' ">
       <__CurlArgument Include="-L" />
       <__CurlArgument Include="-o &quot;%(ObsDepsArchive.FullPath)&quot;" />
       <__CurlArgument Include="-H &quot;Authorization: Bearer $(GH_TOKEN)&quot;" Condition=" '$(GH_TOKEN)' != '' " />
@@ -204,18 +203,16 @@
       <__CurlArgument Include="&quot;%(ObsDepsArchive.Url)&quot;" />
     </ItemGroup>
 
-    <Message Importance="high" Text="Qt: 下载 $(__ObsDepsQt6ArchiveFileName)（本地缓存未命中，约 250MB）" Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'false' " />
-    <Message Importance="high" Text="Qt: 复用本地归档 $(__ObsDepsQt6LocalArchive)" Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'true' " />
-
-    <Exec Command="$(CurlCommand) @(__CurlArgument, ' ')" EchoOff="true" Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'false' ">
+    <Exec Command="$(CurlCommand) @(__CurlArgument, ' ')" EchoOff="true" Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' ">
       <Output TaskParameter="ExitCode" PropertyName="__CurlDownloadExitCode" />
     </Exec>
 
-    <Error Condition=" '$(__ObsDepsQt6ArchiveReady)' == 'false' AND '$(__CurlDownloadExitCode)' != '0' "
+    <Delete Files="$(__ObsDepsQt6LocalArchive)" Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' AND '$(__CurlDownloadExitCode)' != '0' AND Exists('$(__ObsDepsQt6LocalArchive)') " />
+    <Error Condition=" '$(__ObsDepsQt6ArchiveReady)' != 'true' AND '$(__CurlDownloadExitCode)' != '0' "
            Text="下载 $(__ObsDepsQt6ArchiveFileName) 失败（curl 退出码 $(__CurlDownloadExitCode)）。" />
 
-    <!-- 校验 SHA256：digest 形如 sha256:xxxx；缺 digest 时跳过（不影响构建） -->
-    <PropertyGroup>
+    <!-- 校验 SHA256：digest 形如 sha256:xxxx；只有新下载的归档才有 digest，缺 digest 时跳过 -->
+    <PropertyGroup Condition=" '@(ObsDepsArchive)' != '' ">
       <__ObsDepsQt6ArchiveSha256>%(ObsDepsArchive.Digest)</__ObsDepsQt6ArchiveSha256>
       <__ObsDepsQt6ArchiveSha256 Condition=" '$(__ObsDepsQt6ArchiveSha256)' != '' AND $(__ObsDepsQt6ArchiveSha256.StartsWith('sha256:')) ">$([System.String]::Copy('$(__ObsDepsQt6ArchiveSha256)').Substring(7))</__ObsDepsQt6ArchiveSha256>
     </PropertyGroup>
@@ -224,6 +221,7 @@
       <Output TaskParameter="Items" ItemName="__ObsDepsQt6ArchiveHashItem" />
     </GetFileHash>
 
+    <Delete Files="$(__ObsDepsQt6LocalArchive)" Condition=" '$(__ObsDepsQt6ArchiveSha256)' != '' AND '@(__ObsDepsQt6ArchiveHashItem)' != '' AND '%(__ObsDepsQt6ArchiveHashItem.FileHash)' != '$(__ObsDepsQt6ArchiveSha256)' " />
     <Error Condition=" '$(__ObsDepsQt6ArchiveSha256)' != '' AND '@(__ObsDepsQt6ArchiveHashItem)' != '' AND '%(__ObsDepsQt6ArchiveHashItem.FileHash)' != '$(__ObsDepsQt6ArchiveSha256)' "
            Text="$(__ObsDepsQt6ArchiveFileName) 的 SHA256 校验失败：期望 $(__ObsDepsQt6ArchiveSha256)，实际 %(__ObsDepsQt6ArchiveHashItem.FileHash)。请删除该归档后重试。" />
 
