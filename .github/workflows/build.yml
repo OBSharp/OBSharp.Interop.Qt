@@ -117,8 +117,8 @@ jobs:
       - name: 安装 Linux 构建依赖
         if: startsWith(matrix.rid, 'linux-')
         run: |
-          # 运行镜像预装 cmake / ninja / GCC；clang 需自行安装：生成器用 clang -print-resource-dir
-          # 定位 libclang 内建头目录（生成器运行时用的是 NuGet 里的 libclang，不需要系统 libclang）。
+          # 运行镜像预装 cmake / ninja / GCC；clang 与内建头需自行安装：
+          # 生成器用 clang -print-resource-dir 定位 libclang 内建头（运行时用 NuGet 里的 libclang，无需系统 libclang）。
           # Linux 使用发行版 Qt6（RestoreObsDeps 在 Linux 上会跳过自动下载）。
           $Packages = @(
             'clang'               # clang -print-resource-dir 与内建头（生成绑定必需）
@@ -136,6 +136,26 @@ jobs:
           sudo apt-get install -y --no-install-recommends $Packages
           if ($LASTEXITCODE -ne 0) {
             throw "安装 Qt6 开发包失败，退出码 $LASTEXITCODE。"
+          }
+
+          # Debian/Ubuntu 的 clang 内建头（stddef.h 等）在 libclang-common-<主版本>-dev，
+          # 只装 clang 元包不保证带上它；缺了它 clang -print-resource-dir 指向的目录不存在。
+          clang --version
+          $ClangVersion = (& clang --version | Select-Object -First 1)
+          $ClangMajor = [regex]::Match($ClangVersion, '(\d+)\.\d+').Groups[1].Value
+          if ($ClangMajor -eq '') {
+            throw "无法从 clang --version 解析主版本号：$ClangVersion"
+          }
+          Write-Output ("clang 主版本: " + $ClangMajor)
+          sudo apt-get install -y --no-install-recommends ("libclang-common-" + $ClangMajor + "-dev")
+          if ($LASTEXITCODE -ne 0) {
+            sudo apt-cache search libclang-common
+            throw ("安装 libclang-common-" + $ClangMajor + "-dev 失败，退出码 " + $LASTEXITCODE + "。")
+          }
+          $ClangResourceDir = (& clang -print-resource-dir).Trim()
+          Write-Output ("clang resource dir: " + $ClangResourceDir)
+          if (-not (Test-Path (Join-Path $ClangResourceDir 'include'))) {
+            throw ("clang 内建头仍缺失：" + $ClangResourceDir)
           }
 
       - name: 配置 .Net 环境
