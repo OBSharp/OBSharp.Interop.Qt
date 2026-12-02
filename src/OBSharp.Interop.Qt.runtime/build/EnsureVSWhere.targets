@@ -1,0 +1,82 @@
+<Project>
+  <!-- 
+    Ensures that a working vswhere executable is located and available.
+
+    VSWhereCommand
+
+  -->
+
+  <Target Name="EnsureVSWhere" Condition=" '$(VSWhereCommand)' == '' AND '$([MSBuild]::IsOSPlatform(`Windows`))' ">
+    <PropertyGroup>
+      <VSWhereCommand>vswhere</VSWhereCommand>
+    </PropertyGroup>
+
+    <Exec
+      Command="&quot;$(VSWhereCommand)&quot; -h"
+      IgnoreExitCode="true"
+      EchoOff="true"
+      StandardOutputImportance="low"
+      StandardErrorImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_VSWhereExitCode" />
+    </Exec>
+
+    <PropertyGroup Condition=" '$(_VSWhereExitCode)' != '0' ">
+      <VSWhereCommand>$(MSBuildProgramFiles32)\Microsoft Visual Studio\Installer\vswhere.exe</VSWhereCommand>
+    </PropertyGroup>
+
+    <Exec
+      Command="&quot;$(VSWhereCommand)&quot; -h"
+      IgnoreExitCode="true"
+      EchoOff="true"
+      StandardOutputImportance="low"
+      StandardErrorImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_VSWhereExitCode" />
+    </Exec>
+
+    <Error Text="Unable to find vswhere executable." Condition=" '$(_VSWhereExitCode)' != '0' " />
+
+    <PropertyGroup>
+      <_VSWhereExitCode />
+    </PropertyGroup>
+  </Target>
+
+  <UsingTask TaskName="InvokeVSWhere" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <VSWhereCommand ParameterType="System.String" Required="true" />
+      <VSWhereComponents ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <VSWhereAnyComponent ParameterType="System.Boolean" />
+      <VSInstallationPath ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.Diagnostics" />
+      <Code Language="cs" Type="Fragment"><![CDATA[
+        var arguments = new List<string>(VSWhereComponents.Length + 5)
+        {
+          "-prerelease",
+          "-latest",
+          "-products *",
+          "-property installationPath",
+        };
+        if (VSWhereAnyComponent)
+          arguments.Add("-requiresAny");
+        
+        foreach (var component in VSWhereComponents)
+          arguments.Add($"-requires {component.ItemSpec}");
+
+        using var process = Process.Start(new ProcessStartInfo(VSWhereCommand, string.Join(" ", arguments))
+        {
+          RedirectStandardOutput = true,
+          UseShellExecute = false,
+          CreateNoWindow = true
+        });
+
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+          throw new Exception("vswhere execution failed.");
+
+        VSInstallationPath = process.StandardOutput.ReadToEnd().Trim();
+        ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

@@ -1,0 +1,401 @@
+<Project>
+  <!-- =====================================================================
+       生成 Qt 绑定：收集头文件、准备 clang 参数、写响应文件、调用生成器，
+       并把生成的 C# 源码接入编译。
+
+       依赖定位全部交给 Ensure*.targets，本文件只消费它们的结果：
+         EnsureObsDepsQt6        → ObsDepsQt6Asset.TargetDir 是解压后的 Qt6 SDK 根目录
+         EnsureVSWhere           → VSWhereCommand
+         EnsureVCToolsInstallDir → VCToolsInstallDir
+         EnsureWindowsKitsRoot   → WindowsKitsRoot（该文件只有属性，没有目标）
+
+       生成物全部落在 $(IntermediateOutputPath)：
+         type/       类型定义          binding/  原生方法
+         wrapper/    托管封装          constant/ 常量
+         *.h *.cpp *.pch.h *.cmake   原生 shim 与生成器清单
+         generate.rsp generate.stamp
+       源码目录不产生任何生成物。
+
+       命名约定：_GenCode* 只在本文件内部使用，不供外部设置。
+       实现只使用 MSBuild 内建任务与属性函数，不引入内联任务。
+       ===================================================================== -->
+
+  <!-- 生成与原生构建的增量输入：任一 targets 或仓库级属性变化都要重做。
+       用通配而不是逐个列文件，新增 targets 时不会漏。 -->
+  <ItemGroup>
+    <_GenCodeInput Include="$(MSBuildThisFileDirectory)*.targets" />
+    <_GenCodeInput Include="$(QtRepositoryRoot)Directory.Build.props" Condition=" Exists('$(QtRepositoryRoot)Directory.Build.props') " />
+  </ItemGroup>
+
+  <!-- ================= 2. 路径、Qt6 头文件根与平台探测 ================= -->
+  <Target Name="_PreGenerateCode"
+          DependsOnTargets="EnsureVSWhere;EnsureVCToolsInstallDir;EnsureObsDepsQt6"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <PropertyGroup>
+      <!-- 路径直接用 \ 拼；只有真正交给 clang / CMake 时才在消费点用 Replace 转成 /。 -->
+      <_GenCodeRoot>$(IntermediateOutputPath)</_GenCodeRoot>
+
+      <_GenCodeGenerateRsp>$(_GenCodeRoot)generate.rsp</_GenCodeGenerateRsp>
+      <_GenCodeTypeDefineDirectory>$(_GenCodeRoot)type</_GenCodeTypeDefineDirectory>
+      <_GenCodeNativeMethodDirectory>$(_GenCodeRoot)binding</_GenCodeNativeMethodDirectory>
+      <_GenCodeManagedMethodDirectory>$(_GenCodeRoot)wrapper</_GenCodeManagedMethodDirectory>
+      <_GenCodeConstantDirectory>$(_GenCodeRoot)constant</_GenCodeConstantDirectory>
+
+      <!-- 生成器的 native 产物目录就是中间目录根：shim 头/实现/PCH 与清单都在这里。 -->
+      <_GenCodeNativeOutput>$(_GenCodeRoot)</_GenCodeNativeOutput>
+      <_GenCodeStamp>$(_GenCodeRoot)generate.stamp</_GenCodeStamp>
+      <_GenCodeGeneratedModules>$(_GenCodeRoot)generated-modules.cmake</_GenCodeGeneratedModules>
+    </PropertyGroup>
+
+    <!-- EnsureObsDepsQt6 把 SDK 解压位置写在 ObsDepsQt6Asset 的 TargetDir 元数据上；
+         该目标在 Linux 上整体跳过，所以这里为空时走下面的发行版 Qt6 路径。 -->
+    <PropertyGroup>
+      <_GenCodeObsDepsQt6SdkRoot Condition=" '@(ObsDepsQt6Asset)' != '' ">@(ObsDepsQt6Asset->'%(TargetDir)')</_GenCodeObsDepsQt6SdkRoot>
+    </PropertyGroup>
+
+    <!-- Qt6 头文件根目录。三种来源：
+         1. 属性 QtIncludeRoot 直接指定，优先级最高；
+         2. Windows / macOS：EnsureObsDepsQt6 解压出的 obs-deps SDK 的 include；
+         3. Linux：发行版 Qt6，先问 qmake6，再探测常见布局。 -->
+    <PropertyGroup>
+      <_GenCodeQt6IncludeRoot Condition=" '$(QtIncludeRoot)' != '' ">$(QtIncludeRoot)</_GenCodeQt6IncludeRoot>
+      <_GenCodeQt6IncludeRoot Condition=" '$(_GenCodeQt6IncludeRoot)' == '' AND !$([MSBuild]::IsOSPlatform('Linux')) AND '$(_GenCodeObsDepsQt6SdkRoot)' != '' ">$(_GenCodeObsDepsQt6SdkRoot)\include</_GenCodeQt6IncludeRoot>
+    </PropertyGroup>
+
+    <!-- Linux：发行版布局各不相同，qmake6 给出的才是权威路径。 -->
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(QtIncludeRoot)' == '' "
+          Command="qmake6 -query QT_INSTALL_HEADERS"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GenCodeQmakeOutput" />
+      <Output TaskParameter="ExitCode" PropertyName="_GenCodeQmakeExitCode" />
+    </Exec>
+
+    <PropertyGroup>
+      <_GenCodeQmakeIncludePath Condition=" '@(_GenCodeQmakeOutput)' != '' ">$([System.String]::new('@(_GenCodeQmakeOutput)').Trim())</_GenCodeQmakeIncludePath>
+      <_GenCodeQmakeIncludeDir Condition=" '$(_GenCodeQmakeIncludePath)' != '' ">$(_GenCodeQmakeIncludePath)</_GenCodeQmakeIncludeDir>
+
+      <_GenCodeQt6IncludeRoot Condition=" '$(_GenCodeQt6IncludeRoot)' == '' AND $([MSBuild]::IsOSPlatform('Linux')) AND '$(_GenCodeQmakeExitCode)' == '0' AND Exists('$(_GenCodeQmakeIncludeDir)\QtCore') ">$(_GenCodeQmakeIncludeDir)</_GenCodeQt6IncludeRoot>
+
+      <!-- 兜底：Debian 系的多架构目录名由 RID 映射而来。 -->
+      <_GenCodeLinuxMultiarch Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(QtRuntimeIdentifier)' == 'linux-x64' ">x86_64-linux-gnu</_GenCodeLinuxMultiarch>
+      <_GenCodeLinuxMultiarch Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(QtRuntimeIdentifier)' == 'linux-arm64' ">aarch64-linux-gnu</_GenCodeLinuxMultiarch>
+
+      <_GenCodeQt6IncludeRoot Condition=" '$(_GenCodeQt6IncludeRoot)' == '' AND Exists('/usr/include/$(_GenCodeLinuxMultiarch)/qt6/QtCore') ">/usr/include/$(_GenCodeLinuxMultiarch)/qt6</_GenCodeQt6IncludeRoot>
+      <_GenCodeQt6IncludeRoot Condition=" '$(_GenCodeQt6IncludeRoot)' == '' AND Exists('/usr/include/qt6/QtCore') ">/usr/include/qt6</_GenCodeQt6IncludeRoot>
+      <_GenCodeQt6IncludeRoot Condition=" '$(_GenCodeQt6IncludeRoot)' == '' AND Exists('/usr/lib64/qt6/include/QtCore') ">/usr/lib64/qt6/include</_GenCodeQt6IncludeRoot>
+      <_GenCodeQt6IncludeRoot Condition=" '$(_GenCodeQt6IncludeRoot)' == '' AND Exists('/usr/lib/qt6/include/QtCore') ">/usr/lib/qt6/include</_GenCodeQt6IncludeRoot>
+    </PropertyGroup>
+
+    <!-- obs-deps 的 Qt 有两种布局：include 布局（QtCore/QtCore 是模块头文件）；
+         framework 布局（lib/QtCore.framework，头文件在 .framework/Headers 下）。
+         Linux 发行版固定是 include 布局。 -->
+    <PropertyGroup>
+      <_GenCodeQt6FrameworkPath Condition=" '$(_GenCodeObsDepsQt6SdkRoot)' != '' ">$(_GenCodeObsDepsQt6SdkRoot)\lib\QtCore.framework</_GenCodeQt6FrameworkPath>
+      <_GenCodeQt6FrameworksDir Condition=" '$(_GenCodeQt6FrameworkPath)' != '' AND Exists('$(_GenCodeQt6FrameworkPath)') ">$(_GenCodeObsDepsQt6SdkRoot)\lib</_GenCodeQt6FrameworksDir>
+      <_GenCodeQt6Layout>include</_GenCodeQt6Layout>
+      <_GenCodeQt6Layout Condition=" '$(_GenCodeQt6FrameworksDir)' != '' AND !Exists('$(_GenCodeQt6IncludeRoot)\QtCore\QtCore') ">framework</_GenCodeQt6Layout>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_GenCodeQmakeOutput Remove="@(_GenCodeQmakeOutput)" />
+    </ItemGroup>
+
+    <Error Condition=" '$(_GenCodeQt6IncludeRoot)' == '' OR !Exists('$(_GenCodeQt6IncludeRoot)') "
+           Text="未找到 Qt6 头文件目录：$(_GenCodeQt6IncludeRoot)。Windows/macOS 请确认 EnsureObsDepsQt6 已完成；Linux 请安装 Qt6 开发包，或用属性 QtIncludeRoot 指定。" />
+    <Error Condition=" '@(QtModule)' == '' "
+           Text="QtModule 为空：至少需要一个 Qt 模块才能生成绑定。" />
+  </Target>
+
+  <!-- ======================= 3. 收集模块头文件 ======================= -->
+  <!-- QtModule.Identity 就是模块名，目录一律是 include/Qt<模块> 或
+       lib/Qt<模块>.framework/Headers。按项批处理即可覆盖全部模块，
+       不需要为每个模块写死目录；SDK 里缺某个模块时该模块自动跳过。
+       排除 q*global.h / *_p.h / *_impl.h / *_win.h / *_mac.h / *_platform.h。 -->
+  <Target Name="_CollectGenCodeHeaders"
+          DependsOnTargets="_PreGenerateCode"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <ItemGroup>
+      <_GenCodeModuleHeader Remove="@(_GenCodeModuleHeader)" />
+
+      <_GenCodeModuleHeader Include="$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\*.h"
+                            Exclude="$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\q*global.h;$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\*_p.h;$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\*_impl.h;$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\*_win.h;$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\*_mac.h;$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)\*_platform.h"
+                            Condition=" '$(_GenCodeQt6Layout)' == 'include' AND Exists('$(_GenCodeQt6IncludeRoot)\Qt%(QtModule.Identity)') " />
+
+      <_GenCodeModuleHeader Include="$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\*.h"
+                            Exclude="$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\q*global.h;$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\*_p.h;$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\*_impl.h;$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\*_win.h;$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\*_mac.h;$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework\Headers\*_platform.h"
+                            Condition=" '$(_GenCodeQt6Layout)' == 'framework' AND Exists('$(_GenCodeQt6FrameworksDir)\Qt%(QtModule.Identity).framework') " />
+    </ItemGroup>
+
+    <!-- 先在这里拦住空清单：下面的内容过滤按项批处理读文件，
+         没有任何项时不会进入批处理，反而会拿空路径调用 File.ReadAllText。 -->
+    <Error Condition=" '@(_GenCodeModuleHeader)' == '' "
+           Text="没有收集到任何 Qt 头文件，请检查 QtModule 与 $(_GenCodeQt6IncludeRoot)。" />
+  </Target>
+
+  <!-- ===================== 4. 按内容过滤私有头 ===================== -->
+  <!-- 生成器只解析公开头；include 了 Qt 私有头（形如 QtXxx/private/...）的文件要跳过。
+       MSBuild 条件里不能逐行读文件，但属性函数可以在项批处理时读取整个文件：
+       File.ReadAllText 的结果直接参与条件，不需要内联任务回填。 -->
+  <Target Name="_FilterGenCodeHeaders"
+          DependsOnTargets="_CollectGenCodeHeaders"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <ItemGroup>
+      <_GenCodeHeader Remove="@(_GenCodeHeader)" />
+      <_GenCodeHeader Include="@(_GenCodeModuleHeader)"
+                      Condition=" !$([System.IO.File]::ReadAllText('%(_GenCodeModuleHeader.FullPath)').Contains('/private/')) " />
+    </ItemGroup>
+
+    <Error Condition=" '@(_GenCodeHeader)' == '' "
+           Text="没有收集到任何 Qt 公共头文件，请检查 QtModule 与 $(_GenCodeQt6IncludeRoot)。" />
+  </Target>
+
+  <!-- ==================== 5. libclang 与 clang 参数 ==================== -->
+  <!-- Windows 用 MSVC STL 与 Windows SDK；
+       Linux 需要 libclang 的内建头目录，由 clang -print-resource-dir 给出；
+       macOS 还需要 SDK sysroot 与目标三元组，由 xcrun 给出。 -->
+  <Target Name="_BuildGenCodeClangArguments"
+          DependsOnTargets="_FilterGenCodeHeaders"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) "
+          Command="clang -print-resource-dir"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GenCodeClangResourceOutput" />
+      <Output TaskParameter="ExitCode" PropertyName="_GenCodeClangResourceExitCode" />
+    </Exec>
+
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('OSX')) "
+          Command="xcrun --sdk macosx --show-sdk-path"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GenCodeMacSdkOutput" />
+      <Output TaskParameter="ExitCode" PropertyName="_GenCodeMacSdkExitCode" />
+    </Exec>
+
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('OSX')) "
+          Command="xcrun --sdk macosx clang -print-resource-dir"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          EchoOff="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_GenCodeMacClangResourceOutput" />
+      <Output TaskParameter="ExitCode" PropertyName="_GenCodeMacClangResourceExitCode" />
+    </Exec>
+
+    <PropertyGroup>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '@(_GenCodeClangResourceOutput)' != '' AND '$(_GenCodeClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '@(_GenCodeMacClangResourceOutput)' != '' AND '$(_GenCodeMacClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '@(_GenCodeMacSdkOutput)' != '' AND '$(_GenCodeMacSdkExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacSdkOutput)').Trim())</_GenCodeMacSdkPath>
+
+      <!-- Windows 系统头：MSVC 工具集 include 与 Windows SDK include。 -->
+      <_GenCodeMsvcIncludePath Condition=" '$(VCToolsInstallDir)' != '' ">$(VCToolsInstallDir)include</_GenCodeMsvcIncludePath>
+      <!-- 版本可以由 QtWindowsSDKVersion 指定；未指定时问 MSBuild 的 SDK 定位器。 -->
+      <_GenCodeWindowsSdkVersion Condition=" '$(QtWindowsSDKVersion)' != '' ">$(QtWindowsSDKVersion)</_GenCodeWindowsSdkVersion>
+      <_GenCodeWindowsSdkVersion Condition=" '$(_GenCodeWindowsSdkVersion)' == '' AND $([MSBuild]::IsOSPlatform('Windows')) ">$([Microsoft.Build.Utilities.ToolLocationHelper]::GetLatestSDKTargetPlatformVersion('Windows', '10.0'))</_GenCodeWindowsSdkVersion>
+      <_GenCodeWindowsSdkIncludeDir Condition=" '$(WindowsKitsRoot)' != '' AND '$(_GenCodeWindowsSdkVersion)' != '' ">$(WindowsKitsRoot)Include\$(_GenCodeWindowsSdkVersion)\</_GenCodeWindowsSdkIncludeDir>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_GenCodeClangResourceOutput Remove="@(_GenCodeClangResourceOutput)" />
+      <_GenCodeMacSdkOutput Remove="@(_GenCodeMacSdkOutput)" />
+      <_GenCodeMacClangResourceOutput Remove="@(_GenCodeMacClangResourceOutput)" />
+    </ItemGroup>
+
+    <Error Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND ( '$(_GenCodeClangResourceDir)' == '' OR !Exists('$(_GenCodeClangResourceDir)') ) "
+           Text="找不到 clang，无法定位 libclang 的内建头目录。请先安装 Clang。" />
+    <Error Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND ( '$(_GenCodeClangResourceDir)' == '' OR '$(_GenCodeMacSdkPath)' == '' ) "
+           Text="无法通过 xcrun 定位 macOS SDK 或 Clang 内建头目录。" />
+    <Error Condition=" $([MSBuild]::IsOSPlatform('Windows')) AND ( '$(_GenCodeMsvcIncludePath)' == '' OR !Exists('$(_GenCodeMsvcIncludePath)') ) "
+           Text="未找到 MSVC 工具集头文件目录，请确认 EnsureVCToolsInstallDir 已完成。" />
+    <Error Condition=" $([MSBuild]::IsOSPlatform('Windows')) AND ( '$(_GenCodeWindowsSdkIncludeDir)' == '' OR !Exists('$(_GenCodeWindowsSdkIncludeDir)ucrt') ) "
+           Text="未找到 Windows SDK 头文件目录，请确认已安装 Windows SDK。" />
+
+    <ItemGroup>
+      <_GenCodeClangArgument Remove="@(_GenCodeClangArgument)" />
+      <_GenCodeClangArgument Include="-std=c++20" />
+
+      <!-- Qt 头文件搜索路径：include 布局给 -I；framework 布局再加 -F。 -->
+      <_GenCodeClangArgument Include="-I &quot;$(_GenCodeQt6IncludeRoot.Replace('\', '/'))&quot;" Condition=" Exists('$(_GenCodeQt6IncludeRoot)') " />
+      <_GenCodeClangArgument Include="-F &quot;$(_GenCodeQt6FrameworksDir.Replace('\', '/'))&quot;" Condition=" '$(_GenCodeQt6Layout)' == 'framework' " />
+
+      <!-- 非 Windows：libclang 的内建头。 -->
+      <_GenCodeClangArgument Include="-resource-dir &quot;$(_GenCodeClangResourceDir.Replace('\', '/'))&quot;" Condition=" '$(_GenCodeClangResourceDir)' != '' " />
+
+      <!-- macOS：SDK sysroot 与目标三元组。 -->
+      <_GenCodeClangArgument Include="-isysroot &quot;$(_GenCodeMacSdkPath.Replace('\', '/'))&quot;" Condition=" '$(QtRuntimeIdentifier)' == 'osx-x64' OR '$(QtRuntimeIdentifier)' == 'osx-arm64' " />
+      <_GenCodeClangArgument Include="--target=arm64-apple-darwin" Condition=" '$(QtRuntimeIdentifier)' == 'osx-arm64' " />
+      <_GenCodeClangArgument Include="--target=x86_64-apple-darwin" Condition=" '$(QtRuntimeIdentifier)' == 'osx-x64' " />
+
+      <!-- Windows：MSVC 兼容选项与两套系统头。 -->
+      <_GenCodeClangArgument Include="-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" Condition=" $([MSBuild]::IsOSPlatform('Windows')) " />
+      <_GenCodeClangArgument Include="-fms-compatibility" Condition=" $([MSBuild]::IsOSPlatform('Windows')) " />
+      <_GenCodeClangArgument Include="-fms-extensions" Condition=" $([MSBuild]::IsOSPlatform('Windows')) " />
+
+      <_GenCodeClangArgument Include="-isystem &quot;$(_GenCodeMsvcIncludePath.Replace('\', '/'))&quot;" Condition=" Exists('$(_GenCodeMsvcIncludePath)') " />
+      <_GenCodeClangArgument Include="-isystem &quot;$(_GenCodeWindowsSdkIncludeDir.Replace('\', '/'))ucrt&quot;" Condition=" Exists('$(_GenCodeWindowsSdkIncludeDir)ucrt') " />
+      <_GenCodeClangArgument Include="-isystem &quot;$(_GenCodeWindowsSdkIncludeDir.Replace('\', '/'))shared&quot;" Condition=" Exists('$(_GenCodeWindowsSdkIncludeDir)shared') " />
+      <_GenCodeClangArgument Include="-isystem &quot;$(_GenCodeWindowsSdkIncludeDir.Replace('\', '/'))um&quot;" Condition=" Exists('$(_GenCodeWindowsSdkIncludeDir)um') " />
+    </ItemGroup>
+  </Target>
+
+  <!-- ========================= 6. 响应文件 ========================= -->
+  <!-- 一行一个参数。带值的选项与每个头文件各占一行；全部头文件之后单独一行分隔符，
+       其后每行一个原样交给 clang 的参数。trim-prefix 一次可吃多个值，
+       所以必须排在所有「选项 值」之前。 -->
+  <Target Name="_WriteGenCodeRsp"
+          DependsOnTargets="_BuildGenCodeClangArguments"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <MakeDir Directories="$(_GenCodeTypeDefineDirectory);$(_GenCodeNativeMethodDirectory);$(_GenCodeManagedMethodDirectory);$(_GenCodeConstantDirectory);$(_GenCodeNativeOutput)" />
+
+    <ItemGroup>
+      <_GenCodeRspLine Remove="@(_GenCodeRspLine)" />
+      <_GenCodeRspLine Include="qt" />
+      <_GenCodeRspLine Include="@(QtTrimPrefix->'--trim-prefix &quot;%(Identity)&quot;')" />
+      <_GenCodeRspLine Include="--namespace &quot;$(QtBindingNamespace)&quot;" />
+      <_GenCodeRspLine Include="--native-name &quot;$(QtNativeName)&quot;" />
+      <_GenCodeRspLine Include="--native-output &quot;$(_GenCodeNativeOutput.Replace('\', '/'))&quot;" />
+      <_GenCodeRspLine Include="--type-define-output &quot;$(_GenCodeTypeDefineDirectory.Replace('\', '/'))&quot;" />
+      <_GenCodeRspLine Include="--native-method-output &quot;$(_GenCodeNativeMethodDirectory.Replace('\', '/'))&quot;" />
+      <_GenCodeRspLine Include="--managed-method-output &quot;$(_GenCodeManagedMethodDirectory.Replace('\', '/'))&quot;" />
+      <_GenCodeRspLine Include="--constant-output &quot;$(_GenCodeConstantDirectory.Replace('\', '/'))&quot;" />
+      <_GenCodeRspLine Include="--return-string-marshaller &quot;$(QtReturnStringMarshaller)&quot;" />
+      <_GenCodeRspLine Include="--safe-handle-name &quot;$(QtSafeHandleName)&quot;" />
+      <_GenCodeRspLine Include="--import-system-headers" />
+      <_GenCodeRspLine Include="@(_GenCodeHeader->'--header &quot;%(FullPath)&quot;')" />
+      <_GenCodeRspLine Include="--" />
+      <_GenCodeRspLine Include="@(_GenCodeClangArgument)" />
+    </ItemGroup>
+
+    <WriteLinesToFile File="$(_GenCodeGenerateRsp)"
+                      Lines="@(_GenCodeRspLine)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- ======================= 7. 生成绑定代码 ======================= -->
+  <!-- 生成物缺失时只删 stamp，让增量失效；输出目录的内容由生成器自己清理。
+       只检查旧实现检查过的三类产物，constant 目录本来就可能为空。 -->
+  <Target Name="_EnsureGenCodeOutputs"
+          DependsOnTargets="_PreGenerateCode"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <ItemGroup>
+      <_GenCodeOutTypeDefine Include="$(_GenCodeTypeDefineDirectory)\*.cs" />
+      <_GenCodeOutNativeMethod Include="$(_GenCodeNativeMethodDirectory)\*.cs" />
+      <_GenCodeOutShimHeader Include="$(_GenCodeNativeOutput)$(QtNativeName).h" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <_GenCodeOutputsValid>true</_GenCodeOutputsValid>
+      <_GenCodeOutputsValid Condition=" '@(_GenCodeOutTypeDefine)' == '' OR '@(_GenCodeOutNativeMethod)' == '' OR '@(_GenCodeOutShimHeader)' == '' ">false</_GenCodeOutputsValid>
+    </PropertyGroup>
+
+    <Delete Files="$(_GenCodeStamp)" Condition=" '$(_GenCodeOutputsValid)' != 'true' " />
+
+    <ItemGroup>
+      <_GenCodeOutTypeDefine Remove="@(_GenCodeOutTypeDefine)" />
+      <_GenCodeOutNativeMethod Remove="@(_GenCodeOutNativeMethod)" />
+      <_GenCodeOutShimHeader Remove="@(_GenCodeOutShimHeader)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="GenerateCode"
+          DependsOnTargets="_PreGenerateCode;_EnsureGenCodeOutputs;_WriteGenCodeRsp"
+          Inputs="@(_GenCodeInput);@(_GenCodeHeader);$(_GenCodeGenerateRsp)"
+          Outputs="$(_GenCodeStamp)"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <Message Importance="high" Text="Generating QT6 binding code $(QtRuntimeIdentifier)... " />
+
+    <Exec Command="$(QtBindingGeneratorCommand) &quot;@$(_GenCodeGenerateRsp)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          EchoOff="true"
+          StandardOutputImportance="high"
+          StandardErrorImportance="high"
+          UseUtf8Encoding="Always" />
+
+    <Touch Files="$(_GenCodeStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <!-- ================== 8. 写给 CMake 的模块清单 ================== -->
+  <!-- CMakeLists.txt 读它拿模块、PCH、原生清单与库名。路径用正斜杠，
+       因为 CMake 会把反斜杠当转义符。内容只有十几行，而且模块清单变化不一定
+       反映在响应文件里，所以不做文件级增量，交给 WriteOnlyWhenDifferent 去比较。 -->
+  <Target Name="_WriteGeneratedModules"
+          DependsOnTargets="GenerateCode"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <PropertyGroup>
+      <_GenCodeNativeNameUpper>$(QtNativeName.ToUpper())</_GenCodeNativeNameUpper>
+      <_GenCodeNativeNameUpper>$([System.Text.RegularExpressions.Regex]::Replace('$(_GenCodeNativeNameUpper)', '[^A-Z0-9_]', '_'))</_GenCodeNativeNameUpper>
+      <_GenCodeNativeLibrariesVariable>$(_GenCodeNativeNameUpper)_LIBRARIES</_GenCodeNativeLibrariesVariable>
+      <_GenCodeGeneratedPchPath>$(MSBuildProjectDirectory)\$(_GenCodeNativeOutput)$(QtNativeName).pch.h</_GenCodeGeneratedPchPath>
+      <_GenCodeGeneratedManifestPath>$(MSBuildProjectDirectory)\$(_GenCodeNativeOutput)$(QtNativeName).cmake</_GenCodeGeneratedManifestPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_GenCodeModulesLine Remove="@(_GenCodeModulesLine)" />
+      <_GenCodeModulesLine Include="set(OBSHARP_QT_GENERATED_MODULES" />
+      <_GenCodeModulesLine Include="@(QtModule->'  %(Identity)')" />
+      <_GenCodeModulesLine Include=")" />
+      <_GenCodeModulesLine Include="set(OBSHARP_QT_PCH_HEADER" />
+      <_GenCodeModulesLine Include="  &quot;$(_GenCodeGeneratedPchPath.Replace('\', '/'))&quot;" />
+      <_GenCodeModulesLine Include=")" />
+      <_GenCodeModulesLine Include="set(OBSHARP_NATIVE_MANIFEST" />
+      <_GenCodeModulesLine Include="  &quot;$(_GenCodeGeneratedManifestPath.Replace('\', '/'))&quot;" />
+      <_GenCodeModulesLine Include=")" />
+      <_GenCodeModulesLine Include="set(OBSHARP_NATIVE_NAME" />
+      <_GenCodeModulesLine Include="  &quot;$(QtNativeName)&quot;" />
+      <_GenCodeModulesLine Include=")" />
+      <_GenCodeModulesLine Include="set(OBSHARP_NATIVE_LIBRARIES_VARIABLE" />
+      <_GenCodeModulesLine Include="  &quot;$(_GenCodeNativeLibrariesVariable)&quot;" />
+      <_GenCodeModulesLine Include=")" />
+    </ItemGroup>
+
+    <WriteLinesToFile File="$(_GenCodeGeneratedModules)"
+                      Lines="@(_GenCodeModulesLine)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- ========================= 9. 可调用入口 ========================= -->
+  <!-- SDK 阶段挂载统一放在 OBSharp.Interop.Qt.targets；
+       本文件只提供可被它调用的目标，不引用任何 SDK 目标。 -->
+
+  <!-- 编译前入口：把生成出来的 C# 文件加入编译。
+       目标在校验编译项之前执行，所以即使 GenerateCode 因 stamp 命中被跳过，
+       源码项仍然会被补上。 -->
+  <Target Name="_AddGeneratedCodeSources"
+          DependsOnTargets="_WriteGeneratedModules"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+
+    <ItemGroup>
+      <_GeneratedCodeCompile Remove="@(_GeneratedCodeCompile)" />
+      <_GeneratedCodeCompile Include="$(_GenCodeTypeDefineDirectory)\*.cs" />
+      <_GeneratedCodeCompile Include="$(_GenCodeNativeMethodDirectory)\*.cs" />
+      <_GeneratedCodeCompile Include="$(_GenCodeManagedMethodDirectory)\*.cs" />
+      <_GeneratedCodeCompile Include="$(_GenCodeConstantDirectory)\*.cs" />
+
+      <!-- 幂等：先移除上一次加入的同一批文件，再加绝对路径；
+           同一构建里重复触达时避免同一文件被 Compile 收录两次（CS0101）。 -->
+      <Compile Remove="@(_GeneratedCodeCompile)" Condition=" '@(_GeneratedCodeCompile)' != '' " />
+      <Compile Include="@(_GeneratedCodeCompile)" />
+    </ItemGroup>
+  </Target>
+</Project>

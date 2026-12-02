@@ -1,0 +1,58 @@
+<Project>
+  <!-- 
+    Ensures that a working curl executable is located and available.
+
+    CurlCommand
+
+  -->
+
+  <Target Name="EnsureCurl" Condition=" '$(CurlCommand)' == '' ">
+    <PropertyGroup>
+      <CurlCommand>curl</CurlCommand>
+    </PropertyGroup>
+
+    <Exec 
+      Command="&quot;$(CurlCommand)&quot; --version"
+      IgnoreExitCode="true"
+      EchoOff="true"
+      StandardOutputImportance="low"
+      StandardErrorImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_CurlExitCode" />
+    </Exec>
+
+    <Error Text="Unable to find curl executable." Condition=" '$(_CurlExitCode)' != '0' " />
+
+    <PropertyGroup>
+      <_CurlExitCode />
+    </PropertyGroup>
+  </Target>
+
+  <UsingTask TaskName="InvokeCurl" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <CurlCommand ParameterType="System.String" Required="true" />
+      <CurlArguments ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="System.Diagnostics" />
+      <Code Language="cs" Type="Fragment"><![CDATA[
+        var arguments = new List<string>(CurlArguments.Length);
+        foreach (var argument in CurlArguments)
+          arguments.Add(argument.ItemSpec);
+
+        using var process = Process.Start(new ProcessStartInfo(CurlCommand, string.Join(" ", arguments))
+        {
+          RedirectStandardOutput = true,
+          UseShellExecute = false,
+          CreateNoWindow = true
+        });
+
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+          throw new Exception("Curl execution failed.");
+
+        
+        ]]></Code>
+    </Task>
+  </UsingTask>
+</Project>

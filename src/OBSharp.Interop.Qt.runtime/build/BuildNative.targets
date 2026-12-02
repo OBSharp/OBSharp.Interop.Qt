@@ -1,0 +1,144 @@
+<Project>
+  <!-- =====================================================================
+       用 CMake 编译生成的原生 shim。
+
+       本文件不引用任何 SDK 目标；Restore / 编译 / 输出复制等阶段挂载
+       全部放在 OBSharp.Interop.Qt.targets。
+
+       产物落在 $(IntermediateOutputPath)native：
+         Windows 多配置生成器：<native>/<Configuration>/<QtNativeName>.dll
+         Linux / macOS 单配置：<native>/lib<QtNativeName>.so / .dylib
+       构建完成后由 _AddNativeToNone 把全部原生库以 None 项交给 SDK 的
+       CopyFilesToOutputDirectory 复制到输出目录。
+       ===================================================================== -->
+
+  <PropertyGroup>
+    <QtBuildNative Condition=" '$(QtBuildNative)' == '' ">true</QtBuildNative>
+  </PropertyGroup>
+
+  <Target Name="_PrepareNativeBuild"
+          DependsOnTargets="EnsureVSWhere;EnsureCMake;_WriteGeneratedModules"
+          Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' ">
+
+    <Error Condition=" '$(CMakeCommand)' == '' "
+           Text="未找到 cmake。Windows 请安装 Visual Studio 的 CMake 组件；其它平台请确认 PATH 里有 cmake。" />
+
+    <PropertyGroup>
+      <_NativeBuildRoot>$(IntermediateOutputPath)native</_NativeBuildRoot>
+      <_NativeCMakeLists>$(MSBuildProjectDirectory)\CMakeLists.txt</_NativeCMakeLists>
+      <_NativeGeneratedModules>$(IntermediateOutputPath)generated-modules.cmake</_NativeGeneratedModules>
+      <_NativeConfigureCache>$(_NativeBuildRoot)\CMakeCache.txt</_NativeConfigureCache>
+      <_NativeConfigureStamp>$(_NativeBuildRoot)\configure.stamp</_NativeConfigureStamp>
+
+      <!-- CMake 自己解析路径，消费点统一转成 /。 -->
+      <_NativeGeneratedRoot>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)</_NativeGeneratedRoot>
+      <_NativeObsDepsSdkRoot Condition=" '$(_GenCodeObsDepsQt6SdkRoot)' != '' ">$(MSBuildProjectDirectory)\$(_GenCodeObsDepsQt6SdkRoot)</_NativeObsDepsSdkRoot>
+
+      <_NativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$(QtNativeName).dll</_NativeLibraryFileName>
+      <_NativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('OSX')) ">lib$(QtNativeName).dylib</_NativeLibraryFileName>
+      <_NativeLibraryFileName Condition=" '$(_NativeLibraryFileName)' == '' ">lib$(QtNativeName).so</_NativeLibraryFileName>
+
+      <_NativeArtifactsDir Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$(_NativeBuildRoot)\$(Configuration)</_NativeArtifactsDir>
+      <_NativeArtifactsDir Condition=" '$(_NativeArtifactsDir)' == '' ">$(_NativeBuildRoot)</_NativeArtifactsDir>
+      <_NativeExpectedOutput>$(_NativeArtifactsDir)\$(_NativeLibraryFileName)</_NativeExpectedOutput>
+    </PropertyGroup>
+
+    <Delete Files="$(_NativeConfigureStamp)" Condition=" !Exists('$(_NativeConfigureCache)') " />
+    <MakeDir Directories="$(_NativeBuildRoot)" />
+    <Message Importance="normal" Text="Qt: 原生库 $(_NativeExpectedOutput)" />
+  </Target>
+
+  <Target Name="ConfigureNative"
+          DependsOnTargets="_PrepareNativeBuild"
+          Inputs="$(_NativeCMakeLists);$(_NativeGeneratedModules);@(_GenCodeInput)"
+          Outputs="$(_NativeConfigureStamp)"
+          Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' ">
+
+    <PropertyGroup>
+      <_NativeGeneratorPlatform Condition=" '$(QtRuntimeIdentifier)' == 'win-arm64' ">ARM64</_NativeGeneratorPlatform>
+      <_NativeGeneratorPlatform Condition=" '$(QtRuntimeIdentifier)' == 'win-x64' OR '$(QtRuntimeIdentifier)' == 'win-x86' ">x64</_NativeGeneratorPlatform>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_NativeConfigureArg Remove="@(_NativeConfigureArg)" />
+      <_NativeConfigureArg Include="-S &quot;$(MSBuildProjectDirectory.Replace('\', '/'))&quot;" />
+      <_NativeConfigureArg Include="-B &quot;$(_NativeBuildRoot.Replace('\', '/'))&quot;" />
+      <_NativeConfigureArg Include="-DOBSHARP_GENERATED_ROOT=&quot;$(_NativeGeneratedRoot.Replace('\', '/'))&quot;" />
+      <_NativeConfigureArg Include="-DOBSHARP_RUNTIME_IDENTIFIER=$(QtRuntimeIdentifier)" />
+
+      <!-- Windows / macOS 用 obs-deps 解压出的 Qt6；Linux 交给 CMake 自己找。 -->
+      <_NativeConfigureArg Include="-DCMAKE_PREFIX_PATH=&quot;$(_NativeObsDepsSdkRoot.Replace('\', '/'))&quot;" Condition=" '$(_NativeObsDepsSdkRoot)' != '' " />
+
+      <!-- 单配置生成器在配置阶段定下构建类型；多配置生成器会忽略它。 -->
+      <_NativeConfigureArg Include="-DCMAKE_BUILD_TYPE=$(Configuration)" Condition=" !$([MSBuild]::IsOSPlatform('Windows')) " />
+
+      <_NativeConfigureArg Include="-DCMAKE_OSX_ARCHITECTURES=x86_64" Condition=" '$(QtRuntimeIdentifier)' == 'osx-x64' " />
+      <_NativeConfigureArg Include="-DCMAKE_OSX_ARCHITECTURES=arm64" Condition=" '$(QtRuntimeIdentifier)' == 'osx-arm64' " />
+
+      <_NativeConfigureArg Include="-A" Condition=" '$(_NativeGeneratorPlatform)' != '' " />
+      <_NativeConfigureArg Include="$(_NativeGeneratorPlatform)" Condition=" '$(_NativeGeneratorPlatform)' != '' " />
+    </ItemGroup>
+
+    <Message Importance="high" Text="Qt: 配置原生构建（$(QtRuntimeIdentifier)）" />
+
+    <Exec Command="&quot;$(CMakeCommand)&quot; @(_NativeConfigureArg, ' ')"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          EchoOff="true"
+          StandardOutputImportance="high"
+          StandardErrorImportance="high"
+          UseUtf8Encoding="Always" />
+
+    <Touch Files="$(_NativeConfigureStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <Target Name="BuildNative"
+          DependsOnTargets="ConfigureNative"
+          Inputs="$(_NativeCMakeLists);$(_NativeGeneratedModules);@(_GenCodeInput);$(_GenCodeStamp)"
+          Outputs="$(_NativeExpectedOutput)"
+          Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' ">
+
+    <ItemGroup>
+      <_NativeBuildArg Remove="@(_NativeBuildArg)" />
+      <_NativeBuildArg Include="--build &quot;$(_NativeBuildRoot)&quot;" />
+      <_NativeBuildArg Include="--config &quot;$(Configuration)&quot;" />
+    </ItemGroup>
+
+    <Message Importance="high" Text="Qt: 编译原生 shim" />
+
+    <Exec Command="&quot;$(CMakeCommand)&quot; @(_NativeBuildArg, ' ')"
+          WorkingDirectory="$(MSBuildProjectDirectory)"
+          EchoOff="true"
+          StandardOutputImportance="high"
+          StandardErrorImportance="high"
+          UseUtf8Encoding="Always" />
+
+    <Error Condition=" !Exists('$(_NativeExpectedOutput)') "
+           Text="cmake 构建完成但没找到原生库 $(_NativeExpectedOutput)。请检查 $(_NativeBuildRoot) 下的构建日志。" />
+  </Target>
+
+  <!-- 把产物文件交给 SDK 的输出复制流程：以 None 项登记，
+       CopyToOutputDirectory=PreserveNewest 让 CopyFilesToOutputDirectory 负责复制，
+       TargetPath 保证落在输出目录根而不是 obj 子路径下。 -->
+  <Target Name="_AddNativeToNone"
+          DependsOnTargets="BuildNative"
+          Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' ">
+
+    <ItemGroup>
+      <_NativeArtifact Remove="@(_NativeArtifact)" />
+      <_NativeArtifact Include="$(_NativeArtifactsDir)\*.dll" Condition=" $([MSBuild]::IsOSPlatform('Windows')) " />
+      <_NativeArtifact Include="$(_NativeArtifactsDir)\lib*.so" Condition=" $([MSBuild]::IsOSPlatform('Linux')) " />
+      <_NativeArtifact Include="$(_NativeArtifactsDir)\lib*.dylib" Condition=" $([MSBuild]::IsOSPlatform('OSX')) " />
+
+      <None Include="@(_NativeArtifact)"
+            CopyToOutputDirectory="PreserveNewest"
+            TargetPath="%(Filename)%(Extension)"
+            Pack="true"
+            PackagePath="runtimes/$(QtRuntimeIdentifier)/native/%(Filename)%(Extension)" />
+    </ItemGroup>
+
+    <Error Condition=" '@(_NativeArtifact)' == '' "
+           Text="没有找到任何原生库产物：$(_NativeArtifactsDir)。" />
+
+    <Message Importance="normal" Text="Qt: 原生库加入 None，交给 CopyFilesToOutputDirectory" />
+  </Target>
+</Project>

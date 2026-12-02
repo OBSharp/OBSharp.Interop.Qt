@@ -1,0 +1,12 @@
+<Project>
+  <!-- 
+    Ensures that the Windows Kits root directory is located and available.
+
+    WindowsKitsRoot
+    
+  -->
+
+  <PropertyGroup Condition=" '$([MSBuild]::IsOSPlatform(`Windows`))' ">
+    <WindowsKitsRoot Condition=" '$(WindowsKitsRoot)' == '' ">$(Registry:HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows Kits\Installed Roots@KitsRoot10)</WindowsKitsRoot>
+  </PropertyGroup>
+</Project>

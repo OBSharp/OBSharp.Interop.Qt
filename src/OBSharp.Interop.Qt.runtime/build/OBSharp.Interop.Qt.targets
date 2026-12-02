@@ -1,32 +1,6 @@
 <Project>
-  <!-- =====================================================================
-       配置与跨文件派生值的唯一位置。
-
-       属性与项的放置规则：
-         配置（可用 -p: 或 Directory.Build.props 覆盖）与跨文件共用的派生值
-         → 都写在本文件；
-         只在某个目标体内算出、且只在该文件使用的值 → 留在对应子文件，
-         它会被那个目标自己清理或重算，不需要集中。
-
-       命名规则：
-         __ 前缀  → 非公开。只在实现里用，不指望用户设置。
-         不要出现 Foo 与 __Foo 并存：同名两套值一旦漏清理就会读到别人的残留。
-         ObsDeps       → obs-deps 依赖包本身（版本、缓存、Release 清单）；
-         ObsDepsQt6    → 其中 Qt6 那个包（资产名、SDK 目录、解压位置、Qt6Config）；
-         Qt            → 绑定本身（生成物、原生 shim、模块清单、RID）；
-         专有名字不加前缀：CMakePath、MSVCRoot、WindowsSDKRoot、CurlCommand、
-         PowerShellCommand、VsWherePath 等保持原名，方便与工具自身文档对应。
-       ===================================================================== -->
-
   <!-- ============================= 1. 配置 ============================= -->
   <PropertyGroup>
-    <!-- Configuration 必须在这里定好：下面按「配置_RID」拼中间目录，
-         而 SDK 的默认值要到文件末尾的 targets 才设置，那时已经晚了。
-         值保持一致（Debug），只是提前到导入期。 -->
-    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
-
-    <QtRepositoryRoot Condition=" '$(QtRepositoryRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..', '..'))</QtRepositoryRoot>
-
     <!-- 目标平台：优先用显式 RuntimeIdentifier，否则取 SDK 默认 RID -->
     <QtRuntimeIdentifier Condition=" '$(QtRuntimeIdentifier)' == '' ">$(RuntimeIdentifier)</QtRuntimeIdentifier>
     <QtRuntimeIdentifier Condition=" '$(QtRuntimeIdentifier)' == '' ">$(NETCoreSdkRuntimeIdentifier)</QtRuntimeIdentifier>
@@ -34,65 +8,21 @@
     <!-- 绑定生成 -->
     <QtBindingNamespace Condition=" '$(QtBindingNamespace)' == '' ">$(RootNamespace)</QtBindingNamespace>
     <QtNativeName Condition=" '$(QtNativeName)' == '' ">obsharp-qt-shim</QtNativeName>
-    <QtReturnStringMarshaller Condition=" '$(QtReturnStringMarshaller)' == '' ">OBSharp.Interop.Qt.NoFreeUTF8StringMarshaller</QtReturnStringMarshaller>
+    <QtReturnStringMarshaller Condition=" '$(QtReturnStringMarshaller)' == '' ">$(QtBindingNamespace).NoFreeUTF8StringMarshaller</QtReturnStringMarshaller>
+    <QtSafeHandleName Condition=" '$(QtSafeHandleName)' == '' ">$(QtBindingNamespace).QtHandle</QtSafeHandleName>
+    <!-- 生成器命令以选项分隔符结尾，响应文件路径作为它的唯一参数；
+         本地开发时可在 csproj.user 里换成 dotnet run 的项目形式（同样以分隔符结尾）。 -->
     <QtBindingGeneratorCommand Condition=" '$(QtBindingGeneratorCommand)' == '' ">dotnet tool run OBSharp.Interop.NativeBindGenerator --</QtBindingGeneratorCommand>
-
-    <!-- 原生库是否参与 dotnet build；false 时只编托管代码，沿用上次的原生产物 -->
-    <QtBuildNative Condition=" '$(QtBuildNative)' == '' ">true</QtBuildNative>
-
-    <!-- obs-deps 依赖包 -->
-    <ObsDepsUrl Condition=" '$(ObsDepsUrl)' == '' ">https://api.github.com/repos/obsproject/obs-deps/releases/tags/$(ObsDepsVersion)</ObsDepsUrl>
-
-    <!-- 仓库根缓存：放 Release JSON 与下载好的归档，跨构建复用，clean 不清 -->
-    <ObsDepsCacheRoot Condition=" '$(ObsDepsCacheRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(QtRepositoryRoot)', '.cache'))</ObsDepsCacheRoot>
-
-    <!-- Linux 用发行版 Qt6：Qt6 头文件根目录。留空则按常见布局自动探测
-         （/usr/include/<multiarch>/qt6、/usr/include/qt6、/usr/lib64/qt6/include 等）。
-         Windows / macOS 固定用 obs-deps 解压出的 SDK，忽略此项。 -->
   </PropertyGroup>
-
-  <!-- =========================== 2. 派生路径 =========================== -->
-  <PropertyGroup>
-    <!-- 中间目录根用 BaseIntermediateOutputPath 再拼「配置_RID」，与 SDK 的 obj
-         布局一致。不能用 IntermediateOutputPath：Restore 阶段它不含 RID 段，
-         会和 Build 阶段落到不同目录，导致每次构建都重新生成。 -->
-    <__QtIntermediateRoot>$([MSBuild]::NormalizeDirectory('$(BaseIntermediateOutputPath)', '$(Configuration.ToLowerInvariant())_$(QtRuntimeIdentifier)'))</__QtIntermediateRoot>
-    <!-- 文件系统中的目录分隔符：Windows 是 \、Unix 是 /。
-         用于必须拼文件路径的地方（glob 模式、目录后缀）；在 Unix 上写死 \ 是不成立的。 -->
-    <__QtSlash>$([System.IO.Path]::DirectorySeparatorChar)</__QtSlash>
-
-    <!-- 绑定生成物：C# 绑定、shim 源码、PCH、CMake 清单 -->
-    <__QtBindingRoot>$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'qt-bindings'))</__QtBindingRoot>
-
-    <!-- 原生库的 cmake 构建树与产物 -->
-    <__QtNativeBuildRoot>$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'qt-native'))</__QtNativeBuildRoot>
-
-    <!-- obs-deps 资产名里各平台的架构写法不同（Windows x64、macOS x86_64） -->
-    <ObsDepsQt6SdkArch Condition=" $([MSBuild]::IsOSPlatform(`OSX`)) ">x86_64</ObsDepsQt6SdkArch>
-    <ObsDepsQt6SdkArch Condition=" '$(ObsDepsQt6SdkArch)' == '' ">x64</ObsDepsQt6SdkArch>
-    <ObsDepsQt6SdkArch Condition=" '$(QtRuntimeIdentifier)' == 'win-arm64' OR '$(QtRuntimeIdentifier)' == 'osx-arm64' OR '$(QtRuntimeIdentifier)' == 'linux-arm64' ">arm64</ObsDepsQt6SdkArch>
-    <ObsDepsQt6SdkName>obs-deps-qt6-$(ObsDepsVersion)-$(ObsDepsQt6SdkArch)</ObsDepsQt6SdkName>
-
-    <!-- 解压位置放 obj 下，由 clean 统一清掉；归档本身留在 .cache -->
-    <ObsDepsQt6SdkRoot Condition=" '$(ObsDepsQt6SdkRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(__QtIntermediateRoot)', 'obs-deps', '$(ObsDepsQt6SdkName)'))</ObsDepsQt6SdkRoot>
-    <ObsDepsQt6SdkConfig>$([MSBuild]::NormalizePath('$(ObsDepsQt6SdkRoot)', 'lib', 'cmake', 'Qt6', 'Qt6Config.cmake'))</ObsDepsQt6SdkConfig>
-  </PropertyGroup>
-
-  <!-- ============================== 3. 项 ============================== -->
+  
   <ItemGroup>
-    <!-- 生成托管标识符时要剥掉的原生前缀。生成器的 trim-prefix 选项可给多项，
-         所以是项而不是属性；下面给默认值，下游可再追加或清空。 -->
+    <!-- 生成托管标识符时剥掉的原生前缀；生成器的 trim-prefix 可重复给多项。 -->
     <QtTrimPrefix Include="CppShim" />
   </ItemGroup>
 
-  <!-- 模块清单，唯一真相来源。两个消费者都读这一组项：
-       1. __CollectQtModuleHeaders：按模块名到 include/Qt<Name>/ 逐模块 glob 头文件；
-       2. __WriteQtGeneratedModules：写进 generated-modules.cmake 的
-          OBSHARP_QT_GENERATED_MODULES，供 CMakeLists.txt 的 find_package(Qt6 COMPONENTS ...)。
-       Qt SDK 的 include 目录一律是「Qt + 模块名」（Concurrent 对应 QtConcurrent、
-       OpenGL 对应 QtOpenGL、UiTools 对应 QtUiTools），所以模块名本身就够定位目录。
-       增删模块只改这里一处，头文件收集与 generated-modules.cmake 不会脱节。
-       下游要裁剪模块时用项操作（QtModule Remove="Designer"），不提供同名属性。 -->
+  <!-- 模块清单，唯一真相来源：头文件收集与 generated-modules.cmake 都读它。
+       Qt SDK 的 include 目录一律以 Qt 开头（Concurrent 对应 QtConcurrent，
+       OpenGL 对应 QtOpenGL，UiTools 对应 QtUiTools），所以模块名本身够定位目录。 -->
   <ItemGroup>
     <QtModule Include="Core" />
     <QtModule Include="Gui" />
@@ -102,27 +32,48 @@
     <QtModule Include="Xml" />
   </ItemGroup>
 
-  <!-- 生成与原生构建的增量输入：任一 targets 文件或版本定义变化都要重做。
-       用通配而不是逐个列文件，避免新增文件时忘了加。 -->
-  <ItemGroup>
-    <__QtBindingInput Include="$(MSBuildThisFileDirectory)*.targets" />
-    <__QtBindingInput Include="$(QtRepositoryRoot)Directory.Build.props" Condition=" Exists('$(QtRepositoryRoot)Directory.Build.props') " />
-  </ItemGroup>
+  <!-- Import necessary build targets for OBSharp.Interop.Qt runtime -->
+  <Import Project="$(MSBuildThisFileDirectory)EnsureVSWhere.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)EnsureWindowsKitsRoot.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)EnsureCMake.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)EnsureVCToolsInstallDir.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)EnsureCurl.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)EnsurePowerShell.targets" />
 
-  <!-- ========================= 4. 各阶段实现 ========================= -->
-  <Import Project="$(MSBuildThisFileDirectory)Curl.targets" />
-  <Import Project="$(MSBuildThisFileDirectory)PowerShell.targets" />
-  <Import Project="$(MSBuildThisFileDirectory)InitializeEnvironment.targets" />
-  <Import Project="$(MSBuildThisFileDirectory)RestoreObsDeps.targets" />
-  <Import Project="$(MSBuildThisFileDirectory)GenerateQtBindings.targets" />
-  <Import Project="$(MSBuildThisFileDirectory)BuildQtNative.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)EnsureObsDepsQt6.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)GenerateCode.targets" />
+  <Import Project="$(MSBuildThisFileDirectory)BuildNative.targets" />
 
-  <!-- 阶段挂载点一览（都定义在被导入的文件里）：
-       Restore：GenerateQtBindings.targets 的 __GenerateQtBindingsOnRestore
-       Build  ：GenerateQtBindings.targets 的 __AddQtBindingSources、
-                BuildQtNative.targets 的 BuildQtNative 与 __CopyQtNativeToOutput
-       Publish：BuildQtNative.targets 的 __AddQtNativeToPublish
-       Pack   ：BuildQtNative.targets 的 __AddQtNativePackageFiles
-       Clean  ：BuildQtNative.targets 的 __CleanQtArtifacts -->
+  <!-- SDK 阶段挂载集中在本文件。 -->
+  <Target Name="RestoreObsDepsQt6"
+          BeforeTargets="Restore"
+          DependsOnTargets="EnsureObsDepsQt6"
+          Condition=" '$(IntermediateOutputPath)' != '' ">
+  </Target>
 
+  <Target Name="GenerateCodeOnRestore"
+          AfterTargets="Restore"
+          DependsOnTargets="_WriteGeneratedModules"
+          Condition=" '$(IntermediateOutputPath)' != '' " />
+
+  <Target Name="AddGeneratedCodeOnBuild"
+          BeforeTargets="CoreCompile"
+          DependsOnTargets="_AddGeneratedCodeSources"
+          Condition=" '$(IntermediateOutputPath)' != '' " />
+
+  <!-- 原生库要在 GetCopyToOutputDirectoryItems 之前进入 None。
+       注意 AssignTargetPaths 是 GetCopyToOutputDirectoryItems 的依赖，并在它之前
+       把 @(None) 固化为 _NoneWithTargetPath；只挂 GetCopyToOutputDirectoryItems
+       会晚于这个依赖，实测不会复制。因此这里同时挂到更早的 AssignTargetPaths。 -->
+  <Target Name="AddNativeToOutput"
+          BeforeTargets="AssignTargetPaths;GetCopyToOutputDirectoryItems;CopyFilesToOutputDirectory"
+          DependsOnTargets="_AddNativeToNone"
+          Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' " />
+
+  <!-- 打包前同样要有 native 库的 None 项（Pack/PackagePath 在 _AddNativeToNone 里设置）；
+       _GetPackageFiles 是 NuGet pack 收集包内容的目标。 -->
+  <Target Name="AddNativeToPackage"
+          BeforeTargets="_GetPackageFiles"
+          DependsOnTargets="_AddNativeToNone"
+          Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' " />
 </Project>

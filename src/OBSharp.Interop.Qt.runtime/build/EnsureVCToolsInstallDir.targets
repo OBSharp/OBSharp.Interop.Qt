@@ -1,0 +1,60 @@
+<Project>
+  <!-- 
+    Ensures that the Visual C++ Tools installation directory is located and available.
+
+    VCToolsVersion
+    VCToolsetsDir
+    VCToolsInstallDir
+
+  -->
+
+  <Target Name="EnsureVCToolsInstallDir" Condition=" '$([MSBuild]::IsOSPlatform(`Windows`))' ">
+    <PropertyGroup>
+      <_MSVC_VsInstallRoot>$(VsInstallRoot)</_MSVC_VsInstallRoot>
+    </PropertyGroup>
+
+    <PropertyGroup Condition=" '$(_MSVC_VsInstallRoot)' != '' ">
+      <_VCToolsVersionFile>$(_MSVC_VsInstallRoot)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt</_VCToolsVersionFile>
+      <_MSVC_VsInstallRoot Condition=" !Exists('$(_VCToolsVersionFile)') " />
+    </PropertyGroup>
+
+    <ItemGroup Condition=" '$(_MSVC_VsInstallRoot)' == '' ">
+      <_VsWhereComponent Remove="@(_VsWhereComponent)" />
+      <_VsWhereComponent Include="Microsoft.VisualStudio.Component.VC.Tools.x86.x64" />
+      <_VsWhereComponent Include="Microsoft.VisualStudio.Component.VC.Tools.ARM" />
+      <_VsWhereComponent Include="Microsoft.VisualStudio.Component.VC.Tools.ARM64" />
+    </ItemGroup>
+
+    <InvokeVSWhere
+      VSWhereCommand="$(VSWhereCommand)"
+      VSWhereComponents="@(_VsWhereComponent)"
+      VSWhereAnyComponent="true"
+      Condition=" !Exists('$(_MSVC_VsInstallRoot)') ">
+      <Output TaskParameter="VSInstallationPath" PropertyName="_MSVC_VsInstallRoot" />
+    </InvokeVSWhere>
+
+    <Error Text="Unable to locate Visual Studio installation." Condition=" '$(_MSVC_VsInstallRoot)' == '' " />
+
+    <PropertyGroup>
+      <_VCToolsVersionFile>$(_MSVC_VsInstallRoot)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt</_VCToolsVersionFile>
+    </PropertyGroup>
+
+    <Error Text="Unable to locate Visual C++ Tools version file." Condition=" !Exists('$(_VCToolsVersionFile)') " />
+
+    <ReadLinesFromFile File="$(_VCToolsVersionFile)" Condition=" '$(VCToolsVersion)' == '' ">
+      <Output TaskParameter="Lines" PropertyName="VCToolsVersion" />
+    </ReadLinesFromFile>
+
+    <PropertyGroup>
+      <VCToolsetsDir Condition=" '$(VCToolsetsDir)' == '' ">$(_MSVC_VsInstallRoot)\VC\Tools\MSVC\</VCToolsetsDir>
+      <VCToolsInstallDir Condition=" '$(VCToolsInstallDir)' == '' ">$(VCToolsetsDir)$(VCToolsVersion)\</VCToolsInstallDir>
+    </PropertyGroup>
+
+    <Error Text="Unable to find MSVC directory." Condition="!Exists('$(VCToolsInstallDir)')" />
+
+    <PropertyGroup>
+      <_MSVC_VsInstallRoot />
+      <_VCToolsVersionFile />
+    </PropertyGroup>
+  </Target>
+</Project>

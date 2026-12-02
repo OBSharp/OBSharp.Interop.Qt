@@ -1,0 +1,45 @@
+<Project>
+  <!-- 
+    Ensures that a working PowerShell executable is located and available.
+
+    PowerShellCommand
+
+  -->
+
+  <Target Name="EnsurePowerShell" Condition=" '$(PowerShellCommand)' == '' ">
+    <PropertyGroup>
+      <PowerShellCommand>pwsh</PowerShellCommand>
+    </PropertyGroup>
+
+    <Exec
+      Command="&quot;$(PowerShellCommand)&quot; -v"
+      IgnoreExitCode="true"
+      EchoOff="true"
+      StandardOutputImportance="low"
+      StandardErrorImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_PowerShellExitCode" />
+    </Exec>
+
+    <Error Text="Unable to find PowerShell executable." Condition=" '$(_PowerShellExitCode)' != '0' AND !'$([MSBuild]::IsOSPlatform(`Windows`))' " />
+
+    <PropertyGroup Condition=" '$(_PowerShellExitCode)' != '0' ">
+      <PowerShellCommand>powershell</PowerShellCommand>
+    </PropertyGroup>
+
+    <Exec
+      Command="&quot;$(PowerShellCommand)&quot; -h"
+      IgnoreExitCode="true"
+      EchoOff="true"
+      StandardOutputImportance="low"
+      StandardErrorImportance="high">
+      <Output TaskParameter="ExitCode" PropertyName="_PowerShellExitCode" />
+    </Exec>
+
+    <Error Text="Unable to find PowerShell executable." Condition=" '$(_PowerShellExitCode)' != '0' " />
+    
+    <PropertyGroup>
+      <_PowerShellExitCode />
+    </PropertyGroup>
+  </Target>
+
+</Project>
