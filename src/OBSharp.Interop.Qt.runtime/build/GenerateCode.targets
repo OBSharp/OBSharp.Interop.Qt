@@ -164,8 +164,14 @@
           DependsOnTargets="_FilterGenCodeHeaders"
           Condition=" '$(IntermediateOutputPath)' != '' ">
 
+    <!-- Linux：clang -print-resource-dir 的输出同时重定向到文件，避免个别运行环境
+         Exec 的 ConsoleToMSBuild 取不到 stdout。 -->
+    <PropertyGroup Condition=" $([MSBuild]::IsOSPlatform('Linux')) ">
+      <_GenCodeClangResourceFile>$(_GenCodeRoot)clang-resource-dir.txt</_GenCodeClangResourceFile>
+    </PropertyGroup>
+
     <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) "
-          Command="clang -print-resource-dir"
+          Command="clang -print-resource-dir &gt; &quot;$(_GenCodeClangResourceFile)&quot; 2&gt;&amp;1"
           ConsoleToMSBuild="true"
           IgnoreExitCode="true"
           EchoOff="true"
@@ -198,7 +204,9 @@
     </Exec>
 
     <PropertyGroup>
-      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '@(_GenCodeClangResourceOutput)' != '' AND '$(_GenCodeClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(_GenCodeClangResourceDir)' == '' AND '@(_GenCodeClangResourceOutput)' != '' AND '$(_GenCodeClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeClangResourceFileContent Condition=" Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)'))</_GenCodeClangResourceFileContent>
       <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '@(_GenCodeMacClangResourceOutput)' != '' AND '$(_GenCodeMacClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
       <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '@(_GenCodeMacSdkOutput)' != '' AND '$(_GenCodeMacSdkExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacSdkOutput)').Trim())</_GenCodeMacSdkPath>
 
@@ -216,6 +224,9 @@
       <_GenCodeMacClangResourceOutput Remove="@(_GenCodeMacClangResourceOutput)" />
     </ItemGroup>
 
+    <Message Importance="high"
+             Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND ( '$(_GenCodeClangResourceDir)' == '' OR !Exists('$(_GenCodeClangResourceDir)') ) "
+             Text="Qt: clang 资源目录探测失败：exit=$(_GenCodeClangResourceExitCode)，stdout=@(_GenCodeClangResourceOutput)，文件内容=$(_GenCodeClangResourceFileContent)。" />
     <Error Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND ( '$(_GenCodeClangResourceDir)' == '' OR !Exists('$(_GenCodeClangResourceDir)') ) "
            Text="找不到 clang，无法定位 libclang 的内建头目录。请先安装 Clang。" />
     <Error Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND ( '$(_GenCodeClangResourceDir)' == '' OR '$(_GenCodeMacSdkPath)' == '' ) "
