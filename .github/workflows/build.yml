@@ -117,9 +117,11 @@ jobs:
       - name: 安装 Linux 构建依赖
         if: startsWith(matrix.rid, 'linux-')
         run: |
-          # 运行镜像已预装 clang / cmake / ninja / GCC，只需补齐 Qt6 开发包。
+          # 运行镜像预装 cmake / ninja / GCC；clang 需自行安装：生成器用 clang -print-resource-dir
+          # 定位 libclang 内建头目录（生成器运行时用的是 NuGet 里的 libclang，不需要系统 libclang）。
           # Linux 使用发行版 Qt6（RestoreObsDeps 在 Linux 上会跳过自动下载）。
           $Packages = @(
+            'clang'               # clang -print-resource-dir 与内建头（生成绑定必需）
             'qt6-base-dev'        # Core Concurrent Gui Widgets Network Xml OpenGL OpenGLWidgets
             'qt6-multimedia-dev'  # Multimedia MultimediaWidgets SpatialAudio
             'qt6-svg-dev'         # Svg SvgWidgets
