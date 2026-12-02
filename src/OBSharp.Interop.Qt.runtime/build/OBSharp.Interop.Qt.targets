@@ -94,19 +94,10 @@
        增删模块只改这里一处，头文件收集与 generated-modules.cmake 不会脱节。
        下游要裁剪模块时用项操作（QtModule Remove="Designer"），不提供同名属性。 -->
   <ItemGroup>
-    <QtModule Include="Concurrent" />
     <QtModule Include="Core" />
-    <QtModule Include="Designer" />
     <QtModule Include="Gui" />
-    <QtModule Include="Multimedia" />
-    <QtModule Include="MultimediaWidgets" />
     <QtModule Include="Network" />
-    <QtModule Include="OpenGL" />
-    <QtModule Include="OpenGLWidgets" />
-    <QtModule Include="SpatialAudio" />
     <QtModule Include="Svg" />
-    <QtModule Include="SvgWidgets" />
-    <QtModule Include="UiTools" />
     <QtModule Include="Widgets" />
     <QtModule Include="Xml" />
   </ItemGroup>
