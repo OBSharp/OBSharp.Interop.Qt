@@ -30,8 +30,8 @@
       <_NativeConfigureStamp>$(_NativeBuildRoot)\configure.stamp</_NativeConfigureStamp>
 
       <!-- CMake 自己解析路径，消费点统一转成 /。 -->
-      <_NativeGeneratedRoot>$(MSBuildProjectDirectory)\$(_GenCodeNativeOutput)</_NativeGeneratedRoot>
-      <_NativeObsDepsSdkRoot Condition=" '$(_GenCodeObsDepsQt6SdkRoot)' != '' ">$(MSBuildProjectDirectory)\$(_GenCodeObsDepsQt6SdkRoot)</_NativeObsDepsSdkRoot>
+      <_NativeGeneratedRoot>$([System.IO.Path]::GetFullPath('$(_GenCodeNativeOutput)', '$(MSBuildProjectDirectory)'))</_NativeGeneratedRoot>
+      <_NativeObsDepsSdkRoot Condition=" '$(_GenCodeObsDepsQt6SdkRoot)' != '' ">$([System.IO.Path]::GetFullPath('$(_GenCodeObsDepsQt6SdkRoot)', '$(MSBuildProjectDirectory)'))</_NativeObsDepsSdkRoot>
 
       <_NativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$(QtNativeName).dll</_NativeLibraryFileName>
       <_NativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('OSX')) ">lib$(QtNativeName).dylib</_NativeLibraryFileName>
@@ -63,7 +63,6 @@
       <_NativeConfigureArg Include="-S &quot;$(MSBuildProjectDirectory.Replace('\', '/'))&quot;" />
       <_NativeConfigureArg Include="-B &quot;$(_NativeBuildRoot.Replace('\', '/'))&quot;" />
       <_NativeConfigureArg Include="-DOBSHARP_GENERATED_ROOT=&quot;$(_NativeGeneratedRoot.Replace('\', '/'))&quot;" />
-      <_NativeConfigureArg Include="-DOBSHARP_RUNTIME_IDENTIFIER=$(QtRuntimeIdentifier)" />
 
       <!-- Windows / macOS 用 obs-deps 解压出的 Qt6；Linux 交给 CMake 自己找。 -->
       <_NativeConfigureArg Include="-DCMAKE_PREFIX_PATH=&quot;$(_NativeObsDepsSdkRoot.Replace('\', '/'))&quot;" Condition=" '$(_NativeObsDepsSdkRoot)' != '' " />

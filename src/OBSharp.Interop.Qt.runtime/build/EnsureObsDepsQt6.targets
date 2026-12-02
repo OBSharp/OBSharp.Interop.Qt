@@ -42,7 +42,8 @@
       <_ObsDepsQt6ArchiveName>$(_ObsDepsQt6ArchiveFileName)$(_ObsDepsQt6ArchiveExt)</_ObsDepsQt6ArchiveName>
 
       <!-- 归档候选：仓库根缓存与本次构建目录。解压位置是去掉扩展名的那个名字，
-           保持相对路径——BuildNative.targets 会再拼一次 $(MSBuildProjectDirectory)。 -->
+           artifacts-path 会让 IntermediateOutputPath 变成绝对路径，BuildNative.targets
+           用两参 GetFullPath 归一，相对/绝对都能得到项目内的正确路径。 -->
       <_ObsDepsQt6CachedArchive>$([MSBuild]::NormalizePath('$(ObsDepsCacheRoot)', '$(_ObsDepsQt6ArchiveName)'))</_ObsDepsQt6CachedArchive>
       <_ObsDepsQt6LocalArchive>$([MSBuild]::NormalizePath('$(IntermediateOutputPath)', '$(_ObsDepsQt6ArchiveName)'))</_ObsDepsQt6LocalArchive>
       <_ObsDepsQt6SdkRoot>$(IntermediateOutputPath)$(_ObsDepsQt6ArchiveFileName)</_ObsDepsQt6SdkRoot>

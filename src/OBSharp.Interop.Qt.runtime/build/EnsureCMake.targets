@@ -6,7 +6,7 @@
 
   -->
 
-  <Target Name="EnsureCMake" Condition=" '$(CMakeCommand)' == '' ">
+  <Target Name="EnsureCMake" DependsOnTargets="EnsureVsWhere" Condition=" '$(CMakeCommand)' == '' ">
     <PropertyGroup>
       <CMakeCommand>cmake</CMakeCommand>
     </PropertyGroup>
@@ -27,7 +27,7 @@
       <CMakeCommand>$(VsInstallRoot)\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe</CMakeCommand>
     </PropertyGroup>
 
-    <ItemGroup Condition=" !Exists('$(CMakeCommand)') ">
+    <ItemGroup Condition=" !Exists('$(CMakeCommand)') AND $([MSBuild]::IsOSPlatform('Windows')) ">
       <_VsWhereComponent Remove="@(_VsWhereComponent)" />
       <_VsWhereComponent Include="Microsoft.VisualStudio.Component.VC.CMake.Project" />
     </ItemGroup>
@@ -35,15 +35,15 @@
     <InvokeVSWhere
       VSWhereCommand="$(VSWhereCommand)"
       VSWhereComponents="@(_VsWhereComponent)"
-      Condition=" !Exists('$(CMakeCommand)') ">
+      Condition=" !Exists('$(CMakeCommand)') AND $([MSBuild]::IsOSPlatform('Windows')) ">
       <Output TaskParameter="VSInstallationPath" PropertyName="_CMake_VsInstallRoot" />
     </InvokeVSWhere>
 
-    <PropertyGroup Condition=" !Exists('$(CMakeCommand)') ">
+    <PropertyGroup Condition=" !Exists('$(CMakeCommand)') AND $([MSBuild]::IsOSPlatform('Windows')) ">
       <CMakeCommand>$(_CMake_VsInstallRoot)\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe</CMakeCommand>
     </PropertyGroup>
 
-    <Error Text="Unable to locate a working CMake executable." Condition=" !Exists('$(CMakeCommand)') " />
+    <Error Text="Unable to locate a working CMake executable." Condition=" !Exists('$(CMakeCommand)') AND $([MSBuild]::IsOSPlatform('Windows')) " />
 
     <PropertyGroup>
       <_CMakeExitCode />

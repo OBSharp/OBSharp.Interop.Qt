@@ -345,8 +345,8 @@
       <_GenCodeNativeNameUpper>$(QtNativeName.ToUpper())</_GenCodeNativeNameUpper>
       <_GenCodeNativeNameUpper>$([System.Text.RegularExpressions.Regex]::Replace('$(_GenCodeNativeNameUpper)', '[^A-Z0-9_]', '_'))</_GenCodeNativeNameUpper>
       <_GenCodeNativeLibrariesVariable>$(_GenCodeNativeNameUpper)_LIBRARIES</_GenCodeNativeLibrariesVariable>
-      <_GenCodeGeneratedPchPath>$(MSBuildProjectDirectory)\$(_GenCodeNativeOutput)$(QtNativeName).pch.h</_GenCodeGeneratedPchPath>
-      <_GenCodeGeneratedManifestPath>$(MSBuildProjectDirectory)\$(_GenCodeNativeOutput)$(QtNativeName).cmake</_GenCodeGeneratedManifestPath>
+      <_GenCodeGeneratedPchPath>$([System.IO.Path]::GetFullPath('$(_GenCodeNativeOutput)$(QtNativeName).pch.h', '$(MSBuildProjectDirectory)'))</_GenCodeGeneratedPchPath>
+      <_GenCodeGeneratedManifestPath>$([System.IO.Path]::GetFullPath('$(_GenCodeNativeOutput)$(QtNativeName).cmake', '$(MSBuildProjectDirectory)'))</_GenCodeGeneratedManifestPath>
     </PropertyGroup>
 
     <ItemGroup>
