@@ -170,6 +170,11 @@
       <_GenCodeClangResourceFile>$(_GenCodeRoot)clang-resource-dir.txt</_GenCodeClangResourceFile>
     </PropertyGroup>
 
+    <PropertyGroup Condition=" $([MSBuild]::IsOSPlatform('OSX')) ">
+      <_GenCodeMacSdkFile>$(_GenCodeRoot)macos-sdk-path.txt</_GenCodeMacSdkFile>
+      <_GenCodeMacClangResourceFile>$(_GenCodeRoot)macos-clang-resource-dir.txt</_GenCodeMacClangResourceFile>
+    </PropertyGroup>
+
     <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) "
           Command="clang -print-resource-dir &gt; &quot;$(_GenCodeClangResourceFile)&quot; 2&gt;&amp;1"
           ConsoleToMSBuild="true"
@@ -182,7 +187,7 @@
     </Exec>
 
     <Exec Condition=" $([MSBuild]::IsOSPlatform('OSX')) "
-          Command="xcrun --sdk macosx --show-sdk-path"
+          Command="xcrun --sdk macosx --show-sdk-path &gt; &quot;$(_GenCodeMacSdkFile)&quot;"
           ConsoleToMSBuild="true"
           IgnoreExitCode="true"
           EchoOff="true"
@@ -193,7 +198,7 @@
     </Exec>
 
     <Exec Condition=" $([MSBuild]::IsOSPlatform('OSX')) "
-          Command="xcrun --sdk macosx clang -print-resource-dir"
+          Command="xcrun --sdk macosx clang -print-resource-dir &gt; &quot;$(_GenCodeMacClangResourceFile)&quot;"
           ConsoleToMSBuild="true"
           IgnoreExitCode="true"
           EchoOff="true"
@@ -207,8 +212,12 @@
       <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)').Trim())</_GenCodeClangResourceDir>
       <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(_GenCodeClangResourceDir)' == '' AND '@(_GenCodeClangResourceOutput)' != '' AND '$(_GenCodeClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
       <_GenCodeClangResourceFileContent Condition=" Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)'))</_GenCodeClangResourceFileContent>
-      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '@(_GenCodeMacClangResourceOutput)' != '' AND '$(_GenCodeMacClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
-      <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '@(_GenCodeMacSdkOutput)' != '' AND '$(_GenCodeMacSdkExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacSdkOutput)').Trim())</_GenCodeMacSdkPath>
+      <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND Exists('$(_GenCodeMacSdkFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacSdkFile)').Trim())</_GenCodeMacSdkPath>
+      <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '$(_GenCodeMacSdkPath)' == '' AND '@(_GenCodeMacSdkOutput)' != '' AND '$(_GenCodeMacSdkExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacSdkOutput)').Trim())</_GenCodeMacSdkPath>
+      <_GenCodeMacSdkFileContent Condition=" Exists('$(_GenCodeMacSdkFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacSdkFile)')</_GenCodeMacSdkFileContent>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND Exists('$(_GenCodeMacClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacClangResourceFile)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '$(_GenCodeClangResourceDir)' == '' AND '@(_GenCodeMacClangResourceOutput)' != '' AND '$(_GenCodeMacClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeMacClangResourceFileContent Condition=" Exists('$(_GenCodeMacClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacClangResourceFile)')</_GenCodeMacClangResourceFileContent>
 
       <!-- Windows 系统头：MSVC 工具集 include 与 Windows SDK include。 -->
       <_GenCodeMsvcIncludePath Condition=" '$(VCToolsInstallDir)' != '' ">$(VCToolsInstallDir)include</_GenCodeMsvcIncludePath>
@@ -229,6 +238,9 @@
              Text="Qt: clang 资源目录探测失败：exit=$(_GenCodeClangResourceExitCode)，stdout=@(_GenCodeClangResourceOutput)，文件内容=$(_GenCodeClangResourceFileContent)。" />
     <Error Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND ( '$(_GenCodeClangResourceDir)' == '' OR !Exists('$(_GenCodeClangResourceDir)') ) "
            Text="找不到 clang，无法定位 libclang 的内建头目录。请先安装 Clang。" />
+    <Message Importance="high"
+             Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND ( '$(_GenCodeClangResourceDir)' == '' OR '$(_GenCodeMacSdkPath)' == '' ) "
+             Text="Qt: macOS 工具链探测失败：sdkPath=$(_GenCodeMacSdkPath)（文件=$(_GenCodeMacSdkFileContent)），resourceDir=$(_GenCodeClangResourceDir)（文件=$(_GenCodeMacClangResourceFileContent)）。" />
     <Error Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND ( '$(_GenCodeClangResourceDir)' == '' OR '$(_GenCodeMacSdkPath)' == '' ) "
            Text="无法通过 xcrun 定位 macOS SDK 或 Clang 内建头目录。" />
     <Error Condition=" $([MSBuild]::IsOSPlatform('Windows')) AND ( '$(_GenCodeMsvcIncludePath)' == '' OR !Exists('$(_GenCodeMsvcIncludePath)') ) "
