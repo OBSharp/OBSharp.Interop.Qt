@@ -8,8 +8,8 @@ project(obsharp-qt-shim LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# 生成物根目录：msbuild 把生成结果放在自己的中间目录，并通过 -DOBSHARP_GENERATED_ROOT 传入，
-# 这里据此定位 generated-modules.cmake 与全部 shim 源、头文件。
+# 原生生成物根目录：msbuild 把全部 native shim 源、PCH、清单写到中间目录的 unmanaged 子目录，
+# 并通过 -DOBSHARP_GENERATED_ROOT 传入；这里据此定位 generated-modules.cmake 与全部 shim 源、头文件。
 
 if(NOT DEFINED OBSHARP_GENERATED_ROOT OR "${OBSHARP_GENERATED_ROOT}" STREQUAL "")
     set(OBSHARP_GENERATED_ROOT "${CMAKE_CURRENT_LIST_DIR}/Generated")

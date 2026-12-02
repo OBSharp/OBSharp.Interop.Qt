@@ -12,7 +12,7 @@
        生成物全部落在 $(IntermediateOutputPath)：
          type/       类型定义          binding/  原生方法
          wrapper/    托管封装          constant/ 常量
-         *.h *.cpp *.pch.h *.cmake   原生 shim 与生成器清单
+         unmanaged/  原生 shim、PCH、库清单与 CMake 清单
          generate.rsp generate.stamp
        源码目录不产生任何生成物。
 
@@ -43,9 +43,9 @@
       <_GenCodeConstantDirectory>$(_GenCodeRoot)constant</_GenCodeConstantDirectory>
 
       <!-- 生成器的 native 产物目录就是中间目录根：shim 头/实现/PCH 与清单都在这里。 -->
-      <_GenCodeNativeOutput>$(_GenCodeRoot)</_GenCodeNativeOutput>
+      <_GenCodeNativeOutput>$(_GenCodeRoot)unmanaged\</_GenCodeNativeOutput>
       <_GenCodeStamp>$(_GenCodeRoot)generate.stamp</_GenCodeStamp>
-      <_GenCodeGeneratedModules>$(_GenCodeRoot)generated-modules.cmake</_GenCodeGeneratedModules>
+      <_GenCodeGeneratedModules>$(_GenCodeNativeOutput)generated-modules.cmake</_GenCodeGeneratedModules>
     </PropertyGroup>
 
     <!-- EnsureObsDepsQt6 把 SDK 解压位置写在 ObsDepsQt6Asset 的 TargetDir 元数据上；

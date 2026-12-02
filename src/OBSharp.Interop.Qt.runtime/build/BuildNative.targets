@@ -26,12 +26,11 @@
     <PropertyGroup>
       <_NativeBuildRoot>$(IntermediateOutputPath)native</_NativeBuildRoot>
       <_NativeCMakeLists>$(MSBuildProjectDirectory)\CMakeLists.txt</_NativeCMakeLists>
-      <_NativeGeneratedModules>$(IntermediateOutputPath)generated-modules.cmake</_NativeGeneratedModules>
       <_NativeConfigureCache>$(_NativeBuildRoot)\CMakeCache.txt</_NativeConfigureCache>
       <_NativeConfigureStamp>$(_NativeBuildRoot)\configure.stamp</_NativeConfigureStamp>
 
       <!-- CMake 自己解析路径，消费点统一转成 /。 -->
-      <_NativeGeneratedRoot>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)</_NativeGeneratedRoot>
+      <_NativeGeneratedRoot>$(MSBuildProjectDirectory)\$(_GenCodeNativeOutput)</_NativeGeneratedRoot>
       <_NativeObsDepsSdkRoot Condition=" '$(_GenCodeObsDepsQt6SdkRoot)' != '' ">$(MSBuildProjectDirectory)\$(_GenCodeObsDepsQt6SdkRoot)</_NativeObsDepsSdkRoot>
 
       <_NativeLibraryFileName Condition=" $([MSBuild]::IsOSPlatform('Windows')) ">$(QtNativeName).dll</_NativeLibraryFileName>
@@ -50,7 +49,7 @@
 
   <Target Name="ConfigureNative"
           DependsOnTargets="_PrepareNativeBuild"
-          Inputs="$(_NativeCMakeLists);$(_NativeGeneratedModules);@(_GenCodeInput)"
+          Inputs="$(_NativeCMakeLists);$(_GenCodeGeneratedModules);@(_GenCodeInput)"
           Outputs="$(_NativeConfigureStamp)"
           Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' ">
 
@@ -93,7 +92,7 @@
 
   <Target Name="BuildNative"
           DependsOnTargets="ConfigureNative"
-          Inputs="$(_NativeCMakeLists);$(_NativeGeneratedModules);@(_GenCodeInput);$(_GenCodeStamp)"
+          Inputs="$(_NativeCMakeLists);$(_GenCodeGeneratedModules);@(_GenCodeInput);$(_GenCodeStamp)"
           Outputs="$(_NativeExpectedOutput)"
           Condition=" '$(QtBuildNative)' == 'true' AND '$(IntermediateOutputPath)' != '' ">
 
