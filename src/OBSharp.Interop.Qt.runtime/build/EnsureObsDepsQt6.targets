@@ -2,16 +2,72 @@
   <!--
     Ensure ObsDeps Qt6 Sdk
 
-    ObsDepsQt6Asset(Item)
+    ObsDepsQt6Asset(Item)：归档路径 + 解压位置（TargetDir）。
+
+    归档来源优先级：仓库根 .cache → obj 里已有的 → 才按 Release 清单下载。
+    命中前两者时连清单都不请求：清单只提供下载地址与 digest，而 GitHub API
+    未认证限流 60 次/小时/IP，白调一次就可能让整个构建失败。
+    .cache 跨构建、跨 obj 复用（clean 不清），CI 用 actions/cache 持久化它。
   -->
 
-  <Target Name="_PreEnsureObsDepsManifest" Condition=" '$(IntermediateOutputPath)' != '' ">
+  <PropertyGroup>
+    <!-- 仓库根缓存：放 Release 清单与下载好的归档。 -->
+    <ObsDepsCacheRoot Condition=" '$(ObsDepsCacheRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(QtRepositoryRoot)', '.cache'))</ObsDepsCacheRoot>
+  </PropertyGroup>
+
+  <!-- 本趟构建的全部路径、归档是否已就绪，以及把缓存归档拷进 obj。
+       清单与归档两个目标都读这里算出的属性，所以它必须第一个跑。 -->
+  <Target Name="_PreEnsureObsDeps" Condition=" '$(IntermediateOutputPath)' != '' ">
+    <Error Text="ObsDepsVersion is not specified." Condition=" '$(ObsDepsVersion)' == '' " />
+
     <PropertyGroup>
-      <_ObsDepsManifestPath>$(IntermediateOutputPath)obs-deps.json</_ObsDepsManifestPath>
+      <_ObsDepsCachedManifest>$([MSBuild]::NormalizePath('$(ObsDepsCacheRoot)', 'obs-deps-$(ObsDepsVersion).json'))</_ObsDepsCachedManifest>
+
+      <!-- 清单：仓库根缓存优先，其次本次构建目录里上次下载的那份。 -->
+      <_ObsDepsManifestPath Condition=" Exists('$(_ObsDepsCachedManifest)') ">$(_ObsDepsCachedManifest)</_ObsDepsManifestPath>
+      <_ObsDepsManifestPath Condition=" '$(_ObsDepsManifestPath)' == '' ">$(IntermediateOutputPath)obs-deps.json</_ObsDepsManifestPath>
+
+      <!-- 平台与架构：资产名里平台是小写的 windows / macos。 -->
+      <_ObsDepsQt6ArchivePlatform Condition=" $([System.OperatingSystem]::IsWindows()) ">windows</_ObsDepsQt6ArchivePlatform>
+      <_ObsDepsQt6ArchivePlatform Condition=" $([System.OperatingSystem]::IsMacOS()) ">macos</_ObsDepsQt6ArchivePlatform>
+
+      <_ObsDepsQt6SdkArch Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'macos' ">x86_64</_ObsDepsQt6SdkArch>
+      <_ObsDepsQt6SdkArch Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'windows' ">x64</_ObsDepsQt6SdkArch>
+      <_ObsDepsQt6SdkArch Condition=" '$(QtRuntimeIdentifier.EndsWith(`-arm64`))' ">arm64</_ObsDepsQt6SdkArch>
+
+      <_ObsDepsQt6ArchiveExt Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'windows' ">.zip</_ObsDepsQt6ArchiveExt>
+      <_ObsDepsQt6ArchiveExt Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'macos' ">.tar.xz</_ObsDepsQt6ArchiveExt>
+
+      <_ObsDepsQt6ArchiveFileName>$(_ObsDepsQt6ArchivePlatform)-deps-qt6-$(ObsDepsVersion)-$(_ObsDepsQt6SdkArch)</_ObsDepsQt6ArchiveFileName>
+      <_ObsDepsQt6ArchiveName>$(_ObsDepsQt6ArchiveFileName)$(_ObsDepsQt6ArchiveExt)</_ObsDepsQt6ArchiveName>
+
+      <!-- 归档候选：仓库根缓存与本次构建目录。解压位置是去掉扩展名的那个名字，
+           保持相对路径——BuildNative.targets 会再拼一次 $(MSBuildProjectDirectory)。 -->
+      <_ObsDepsQt6CachedArchive>$([MSBuild]::NormalizePath('$(ObsDepsCacheRoot)', '$(_ObsDepsQt6ArchiveName)'))</_ObsDepsQt6CachedArchive>
+      <_ObsDepsQt6LocalArchive>$([MSBuild]::NormalizePath('$(IntermediateOutputPath)', '$(_ObsDepsQt6ArchiveName)'))</_ObsDepsQt6LocalArchive>
+      <_ObsDepsQt6SdkRoot>$(IntermediateOutputPath)$(_ObsDepsQt6ArchiveFileName)</_ObsDepsQt6SdkRoot>
+
+      <!-- 归档就绪：缓存或 obj 里已有归档，清单与下载都不再需要。 -->
+      <_ObsDepsQt6ArchiveReady>false</_ObsDepsQt6ArchiveReady>
+      <_ObsDepsQt6ArchiveReady Condition=" Exists('$(_ObsDepsQt6CachedArchive)') OR Exists('$(_ObsDepsQt6LocalArchive)') ">true</_ObsDepsQt6ArchiveReady>
     </PropertyGroup>
+
+    <Message Importance="high"
+             Text="Qt: 依赖归档 $(_ObsDepsQt6ArchiveName)（缓存=$([System.IO.File]::Exists('$(_ObsDepsQt6CachedArchive)'))，obj=$([System.IO.File]::Exists('$(_ObsDepsQt6LocalArchive)'))）" />
+
+    <!-- 缓存目录可能还没建：下载成功或解压成功都要回填，CI 的 actions/cache 也需要它存在。 -->
+    <MakeDir Directories="$(ObsDepsCacheRoot)" />
+
+    <!-- 缓存归档拷进本次构建目录：校验、解压都落在 obj 里，缓存文件本身不会被写坏。 -->
+    <Copy SourceFiles="$(_ObsDepsQt6CachedArchive)"
+          DestinationFiles="$(_ObsDepsQt6LocalArchive)"
+          Condition=" !Exists('$(_ObsDepsQt6LocalArchive)') AND Exists('$(_ObsDepsQt6CachedArchive)') " />
   </Target>
 
-  <Target Name="_EnsureObsDepsManifest" DependsOnTargets="EnsureCurl;_PreEnsureObsDepsManifest" Condition=" !Exists('$(_ObsDepsManifestPath)') ">
+  <!-- Release 清单：仅在没有可用归档、且本地也没有清单时下载。 -->
+  <Target Name="_EnsureObsDepsManifest"
+          DependsOnTargets="EnsureCurl;_PreEnsureObsDeps"
+          Condition=" '$(_ObsDepsQt6ArchiveName)' != '' AND '$(_ObsDepsQt6ArchiveReady)' != 'true' AND !Exists('$(_ObsDepsManifestPath)') ">
     <ItemGroup>
       <_CurlArguments Remove="@(_CurlArguments)" />
       <_CurlArguments Include="--location" />
@@ -28,7 +84,10 @@
       CurlArguments="@(_CurlArguments)" />
   </Target>
 
-  <Target Name="_ParseObsDepsManifest" DependsOnTargets="EnsurePowerShell;_EnsureObsDepsManifest" Condition=" Exists('$(_ObsDepsManifestPath)') ">
+  <!-- 把清单解析成资产项（name/url/digest）。 -->
+  <Target Name="_ParseObsDepsManifest"
+          DependsOnTargets="EnsurePowerShell;_EnsureObsDepsManifest"
+          Condition=" '$(_ObsDepsQt6ArchiveName)' != '' AND '$(_ObsDepsQt6ArchiveReady)' != 'true' AND Exists('$(_ObsDepsManifestPath)') ">
     <PropertyGroup>
       <_PwshScriptPath>$(IntermediateOutputPath)obs-deps.ps1</_PwshScriptPath>
     </PropertyGroup>
@@ -60,67 +119,58 @@
         Url="$([System.String]::new('%(_PwshOutput.Identity)').Split('|')[1])"
         Digest="$([System.String]::new('%(_PwshOutput.Identity)').Split('|')[2])" />
     </ItemGroup>
+
+    <!-- 解析成功才回填仓库根缓存：限流或错误响应写进 .cache 会被下次构建当成有效清单。 -->
+    <Copy SourceFiles="$(_ObsDepsManifestPath)"
+          DestinationFiles="$(_ObsDepsCachedManifest)"
+          Condition=" '@(ObsDepsAsset)' != '' AND !Exists('$(_ObsDepsCachedManifest)') " />
   </Target>
 
-  <Target Name="_PreEnsureObsDepsQt6" DependsOnTargets="_ParseObsDepsManifest">
-    <Error Text="ObsDepsVersion is not specified." Condition=" '$(ObsDepsVersion)' == '' " />
-
-    <PropertyGroup>
-      <_ObsDepsQt6ArchivePlatform Condition=" $([System.OperatingSystem]::IsWindows()) ">windows</_ObsDepsQt6ArchivePlatform>
-      <_ObsDepsQt6ArchivePlatform Condition=" $([System.OperatingSystem]::IsMacOS()) ">macos</_ObsDepsQt6ArchivePlatform>
-
-      <_ObsDepsQt6SdkArch Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'macos' ">x86_64</_ObsDepsQt6SdkArch>
-      <_ObsDepsQt6SdkArch Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'windows' ">x64</_ObsDepsQt6SdkArch>
-      <_ObsDepsQt6SdkArch Condition=" '$(QtRuntimeIdentifier.EndsWith(`-arm64`))' ">arm64</_ObsDepsQt6SdkArch>
-
-      <_ObsDepsQt6ArchiveExt Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'windows' ">.zip</_ObsDepsQt6ArchiveExt>
-      <_ObsDepsQt6ArchiveExt Condition=" '$(_ObsDepsQt6ArchivePlatform)' == 'macos' ">.tar.xz</_ObsDepsQt6ArchiveExt>
-
-      <_ObsDepsQt6ArchiveFileName>$(_ObsDepsQt6ArchivePlatform)-deps-qt6-$(ObsDepsVersion)-$(_ObsDepsQt6SdkArch)</_ObsDepsQt6ArchiveFileName>
-    </PropertyGroup>
-
-    <!-- <PropertyGroup Condition=" '$(QtRuntimeIdentifier.EndsWith(`-arm64`))' ">
-      <ObsDepsQt6Arm64>True</ObsDepsQt6Arm64>
-      <_ObsDepsQt6Arm64ArchiveFileName>$(_ObsDepsQt6ArchivePlatform)-deps-qt6-$(ObsDepsVersion)-arm64</_ObsDepsQt6Arm64ArchiveFileName>
-    </PropertyGroup> -->
-
+  <!-- 选出本平台的归档，整理下载地址与 digest，校验本地副本并交出 ObsDepsQt6Asset。
+       命中缓存时清单根本没解析，Url 与 OnlineHash 为空，这里也就只做路径与解压位。 -->
+  <Target Name="_PreEnsureObsDepsQt6" DependsOnTargets="_PreEnsureObsDeps;_ParseObsDepsManifest">
     <ItemGroup>
-      <_ObsDepsQt6Asset
-        Include="@(ObsDepsAsset->'$(IntermediateOutputPath)%(Identity)')"
-        TargetDir="$(IntermediateOutputPath)$(_ObsDepsQt6ArchiveFileName)"
-        Url="%(Url)"
-        Algorithm="$([System.String]::new('%(Digest)').Split(':')[0])"
-        OnlineHash="$([System.String]::new('%(Digest)').Split(':')[1])"
-        Condition=" '%(ObsDepsAsset.Identity)' == '$(_ObsDepsQt6ArchiveFileName)$(_ObsDepsQt6ArchiveExt)' " />
+      <_ObsDepsQt6AssetInfo Include="@(ObsDepsAsset)"
+                            Condition=" '%(ObsDepsAsset.Identity)' == '$(_ObsDepsQt6ArchiveName)' " />
     </ItemGroup>
 
-    <!-- <ItemGroup Condition=" '$(_ObsDepsQt6Arm64ArchiveFileName)' != '' ">
-      <_ObsDepsQt6Asset
-        Include="@(ObsDepsAsset->'$(IntermediateOutputPath)%(Identity)')"
-        TargetDir="$(IntermediateOutputPath)$(_ObsDepsQt6Arm64ArchiveFileName)"
-        Url="%(Url)"
-        Algorithm="$([System.String]::new('%(Digest)').Split(':')[0])"
-        OnlineHash="$([System.String]::new('%(Digest)').Split(':')[1])"
-        Condition=" '%(ObsDepsAsset.Identity)' == '$(_ObsDepsQt6Arm64ArchiveFileName)$(_ObsDepsQt6ArchiveExt)' " />
-    </ItemGroup> -->
+    <PropertyGroup>
+      <_ObsDepsQt6Digest>@(_ObsDepsQt6AssetInfo->'%(Digest)')</_ObsDepsQt6Digest>
+      <_ObsDepsQt6Url>@(_ObsDepsQt6AssetInfo->'%(Url)')</_ObsDepsQt6Url>
+
+      <_ObsDepsQt6HashAlgorithm Condition=" '$(_ObsDepsQt6Digest)' != '' ">$([System.String]::new('$(_ObsDepsQt6Digest)').Split(':')[0])</_ObsDepsQt6HashAlgorithm>
+      <_ObsDepsQt6OnlineHash Condition=" '$(_ObsDepsQt6Digest)' != '' ">$([System.String]::new('$(_ObsDepsQt6Digest)').Split(':')[1])</_ObsDepsQt6OnlineHash>
+    </PropertyGroup>
+
+    <Error Condition=" '$(_ObsDepsQt6ArchiveReady)' != 'true' AND '@(_ObsDepsQt6AssetInfo)' == '' "
+           Text="在 obs-deps Release $(ObsDepsVersion) 的清单里找不到资产 $(_ObsDepsQt6ArchiveName)。" />
+
+    <ItemGroup>
+      <_ObsDepsQt6Asset Include="$(_ObsDepsQt6LocalArchive)"
+                        TargetDir="$(_ObsDepsQt6SdkRoot)"
+                        Url="$(_ObsDepsQt6Url)"
+                        Algorithm="$(_ObsDepsQt6HashAlgorithm)"
+                        OnlineHash="$(_ObsDepsQt6OnlineHash)" />
+    </ItemGroup>
 
     <GetFileHash Files="@(_ObsDepsQt6Asset)" Algorithm="%(Algorithm)" Condition=" Exists('%(Identity)') ">
       <Output TaskParameter="Items" ItemName="ObsDepsQt6Asset" />
     </GetFileHash>
 
     <ItemGroup>
-      <ObsDepsQt6Asset
-        Include="@(_ObsDepsQt6Asset)"
-        TargetDir="%(ObsDepsQt6Asset.TargetDir)"
-        Url="%(Url)"
-        Algorithm="%(Algorithm)"
-        FileHash=""
-        OnlineHash="%(OnlineHash)"
-        Condition=" !Exists('%(Identity)') " />
+      <ObsDepsQt6Asset Include="@(_ObsDepsQt6Asset)"
+                       TargetDir="%(TargetDir)"
+                       Url="%(Url)"
+                       Algorithm="%(Algorithm)"
+                       FileHash=""
+                       OnlineHash="%(OnlineHash)"
+                       Condition=" !Exists('%(Identity)') " />
     </ItemGroup>
 
-    <Delete Files="@(ObsDepsQt6Asset)" Condition=" Exists('%(Identity)') AND '%(FileHash)' != '%(OnlineHash)' " />
-
+    <!-- 与线上摘要不符的归档删掉重下；OnlineHash 为空（命中缓存）时不动，
+         缓存是跨构建复用的资产，构建过程不该把它写坏。 -->
+    <Delete Files="@(ObsDepsQt6Asset)"
+            Condition=" Exists('%(Identity)') AND '%(OnlineHash)' != '' AND '%(FileHash)' != '%(OnlineHash)' " />
   </Target>
 
   <Target
@@ -143,7 +193,12 @@
       CurlArguments="@(_CurlArguments)"
       Condition=" !Exists('%(ObsDepsQt6Asset.Identity)') " />
 
-    <VerifyFileHash File="%(ObsDepsQt6Asset.Identity)" Algorithm="%(ObsDepsQt6Asset.Algorithm)" Hash="%(ObsDepsQt6Asset.OnlineHash)" />
+    <!-- 只有新下载的归档才有摘要可比；缓存归档在写入时已经校验过。 -->
+    <VerifyFileHash
+      File="%(ObsDepsQt6Asset.Identity)"
+      Algorithm="%(ObsDepsQt6Asset.Algorithm)"
+      Hash="%(ObsDepsQt6Asset.OnlineHash)"
+      Condition=" '%(ObsDepsQt6Asset.OnlineHash)' != '' " />
 
     <MakeDir Directories="%(ObsDepsQt6Asset.TargetDir)" />
 
@@ -157,11 +212,16 @@
     <Exec
       Command="tar -xf &quot;%(ObsDepsQt6Asset.Identity)&quot; -C &quot;%(ObsDepsQt6Asset.TargetDir)&quot;"
       Condition=" $([System.OperatingSystem]::IsMacOS()) " />
+
+    <!-- 解压成功才回填仓库根缓存：下次构建连下载和清单都省掉。 -->
+    <Copy SourceFiles="$(_ObsDepsQt6LocalArchive)"
+          DestinationFiles="$(_ObsDepsQt6CachedArchive)"
+          Condition=" !Exists('$(_ObsDepsQt6CachedArchive)') AND Exists('$(_ObsDepsQt6LocalArchive)') " />
   </Target>
 
   <Target
     Name="EnsureObsDepsQt6"
-    DependsOnTargets="_PreEnsureObsDepsManifest;_ParseObsDepsManifest;_PreEnsureObsDepsQt6;_EnsureObsDepsQt6"
+    DependsOnTargets="_PreEnsureObsDeps;_PreEnsureObsDepsQt6;_EnsureObsDepsQt6"
     Condition=" !$([System.OperatingSystem]::IsLinux()) ">
   </Target>
 </Project>
