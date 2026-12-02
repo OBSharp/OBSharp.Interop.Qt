@@ -270,13 +270,13 @@
       <_GenCodeRspLine Include="--namespace &quot;$(QtBindingNamespace)&quot;" />
       <_GenCodeRspLine Include="--native-name &quot;$(QtNativeName)&quot;" />
       <_GenCodeRspLine Include="--native-output &quot;$(_GenCodeNativeOutput.Replace('\', '/'))&quot;" />
-      <_GenCodeRspLine Include="--type-define-output &quot;$(_GenCodeTypeDefineDirectory.Replace('\', '/'))&quot;" />
+      <_GenCodeRspLine Include="--type-definition-output &quot;$(_GenCodeTypeDefineDirectory.Replace('\', '/'))&quot;" />
       <_GenCodeRspLine Include="--native-method-output &quot;$(_GenCodeNativeMethodDirectory.Replace('\', '/'))&quot;" />
       <_GenCodeRspLine Include="--managed-method-output &quot;$(_GenCodeManagedMethodDirectory.Replace('\', '/'))&quot;" />
       <_GenCodeRspLine Include="--constant-output &quot;$(_GenCodeConstantDirectory.Replace('\', '/'))&quot;" />
       <_GenCodeRspLine Include="--return-string-marshaller &quot;$(QtReturnStringMarshaller)&quot;" />
-      <_GenCodeRspLine Include="--safe-handle-name &quot;$(QtSafeHandleName)&quot;" />
-      <_GenCodeRspLine Include="--import-system-headers" />
+      <_GenCodeRspLine Include="--safe-handle-base-type &quot;$(QtSafeHandleName)&quot;" />
+      <_GenCodeRspLine Include="--exclude-system-headers" />
       <_GenCodeRspLine Include="@(_GenCodeHeader->'--header &quot;%(FullPath)&quot;')" />
       <_GenCodeRspLine Include="--" />
       <_GenCodeRspLine Include="@(_GenCodeClangArgument)" />
