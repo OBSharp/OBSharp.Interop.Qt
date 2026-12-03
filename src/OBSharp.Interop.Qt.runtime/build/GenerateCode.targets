@@ -214,10 +214,10 @@
       <_GenCodeClangResourceFileContent Condition=" Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)'))</_GenCodeClangResourceFileContent>
       <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND Exists('$(_GenCodeMacSdkFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacSdkFile)').Trim())</_GenCodeMacSdkPath>
       <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '$(_GenCodeMacSdkPath)' == '' AND '@(_GenCodeMacSdkOutput)' != '' AND '$(_GenCodeMacSdkExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacSdkOutput)').Trim())</_GenCodeMacSdkPath>
-      <_GenCodeMacSdkFileContent Condition=" Exists('$(_GenCodeMacSdkFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacSdkFile)')</_GenCodeMacSdkFileContent>
+      <_GenCodeMacSdkFileContent Condition=" Exists('$(_GenCodeMacSdkFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacSdkFile)'))</_GenCodeMacSdkFileContent>
       <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND Exists('$(_GenCodeMacClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacClangResourceFile)').Trim())</_GenCodeClangResourceDir>
       <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND '$(_GenCodeClangResourceDir)' == '' AND '@(_GenCodeMacClangResourceOutput)' != '' AND '$(_GenCodeMacClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeMacClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
-      <_GenCodeMacClangResourceFileContent Condition=" Exists('$(_GenCodeMacClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacClangResourceFile)')</_GenCodeMacClangResourceFileContent>
+      <_GenCodeMacClangResourceFileContent Condition=" Exists('$(_GenCodeMacClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacClangResourceFile)'))</_GenCodeMacClangResourceFileContent>
 
       <!-- Windows 系统头：MSVC 工具集 include 与 Windows SDK include。 -->
       <_GenCodeMsvcIncludePath Condition=" '$(VCToolsInstallDir)' != '' ">$(VCToolsInstallDir)include</_GenCodeMsvcIncludePath>
