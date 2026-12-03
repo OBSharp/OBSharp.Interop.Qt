@@ -15,6 +15,61 @@
     <ObsDepsCacheRoot Condition=" '$(ObsDepsCacheRoot)' == '' ">$([MSBuild]::NormalizeDirectory('$(QtRepositoryRoot)', '.cache'))</ObsDepsCacheRoot>
   </PropertyGroup>
 
+  <!-- 内联任务：把 PowerShell 输出的 name|url|digest 行解析成资产项。
+       不写成 MSBuild 属性表达式里的链式字符串拆分取下标，因为 VS Code 的
+       MSBuild 语言服务不认那种写法（MSBuild 本身支持）。 -->
+  <UsingTask TaskName="ParseObsDepsAssets"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$([MSBuild]::NormalizePath('$(MSBuildToolsPath)', 'Microsoft.Build.Tasks.Core.dll'))">
+    <ParameterGroup>
+      <Lines ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <Assets ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Collections.Generic" />
+      <Using Namespace="Microsoft.Build.Framework" />
+      <Using Namespace="Microsoft.Build.Utilities" />
+      <Code Type="Fragment" Language="cs">
+        var assets = new List&lt;ITaskItem&gt;();
+        int lineNumber = 0;
+        foreach (var line in Lines)
+        {
+            lineNumber++;
+            string text = line.ItemSpec;
+            if (string.IsNullOrWhiteSpace(text))
+                continue;
+
+            // 只按 | 和 : 定位分隔符，避免在 C# 里用 Split 系列方法。
+            int firstBar = text.IndexOf('|');
+            int secondBar = firstBar &lt; 0 ? -1 : text.IndexOf('|', firstBar + 1);
+            if (firstBar &lt; 0 || secondBar &lt; 0 || text.IndexOf('|', secondBar + 1) >= 0)
+                throw new InvalidOperationException("obs-deps 清单解析失败（第 " + lineNumber + " 行）：期望 name|url|digest 三段：" + text);
+
+            string name = text.Substring(0, firstBar).Trim();
+            string url = text.Substring(firstBar + 1, secondBar - firstBar - 1).Trim();
+            string digest = text.Substring(secondBar + 1).Trim();
+            if (name.Length == 0 || url.Length == 0)
+                throw new InvalidOperationException("obs-deps 清单解析失败（第 " + lineNumber + " 行）：name 或 url 为空：" + text);
+
+            int colon = digest.IndexOf(':');
+            if (colon &lt;= 0 || colon == digest.Length - 1 || digest.IndexOf(':', colon + 1) >= 0)
+                throw new InvalidOperationException("obs-deps 清单解析失败（第 " + lineNumber + " 行）：digest 不是 algorithm:hash 形式：" + text);
+            string algorithm = digest.Substring(0, colon).Trim();
+            string onlineHash = digest.Substring(colon + 1).Trim();
+
+            var item = new TaskItem(name);
+            item.SetMetadata("Url", url);
+            item.SetMetadata("Algorithm", algorithm);
+            item.SetMetadata("OnlineHash", onlineHash);
+            assets.Add(item);
+        }
+
+        Assets = assets.ToArray();
+      </Code>
+    </Task>
+  </UsingTask>
+
   <!-- 本趟构建的全部路径、归档是否已就绪，以及把缓存归档拷进 obj。
        清单与归档两个目标都读这里算出的属性，所以它必须第一个跑。 -->
   <Target Name="_PreEnsureObsDeps" Condition=" '$(IntermediateOutputPath)' != '' ">
@@ -85,7 +140,7 @@
       CurlArguments="@(_CurlArguments)" />
   </Target>
 
-  <!-- 把清单解析成资产项（name/url/digest）。 -->
+  <!-- 把清单解析成资产项：name|url|digest 行交给 ParseObsDepsAssets 内联任务。 -->
   <Target Name="_ParseObsDepsManifest"
           DependsOnTargets="EnsurePowerShell;_EnsureObsDepsManifest"
           Condition=" '$(_ObsDepsQt6ArchiveName)' != '' AND '$(_ObsDepsQt6ArchiveReady)' != 'true' AND Exists('$(_ObsDepsManifestPath)') ">
@@ -114,12 +169,14 @@
       <Output TaskParameter="ConsoleOutput" ItemName="_PwshOutput" />
     </Exec>
 
+    <!-- 交给内联任务解析：空行忽略；字段数不是 3、digest 不是 algorithm:hash（含空 digest、缺冒号）都直接报错。 -->
     <ItemGroup>
-      <ObsDepsAsset
-        Include="$([System.String]::new('%(_PwshOutput.Identity)').Split('|')[0])"
-        Url="$([System.String]::new('%(_PwshOutput.Identity)').Split('|')[1])"
-        Digest="$([System.String]::new('%(_PwshOutput.Identity)').Split('|')[2])" />
+      <ObsDepsAsset Remove="@(ObsDepsAsset)" />
     </ItemGroup>
+
+    <ParseObsDepsAssets Lines="@(_PwshOutput)">
+      <Output TaskParameter="Assets" ItemName="ObsDepsAsset" />
+    </ParseObsDepsAssets>
 
     <!-- 解析成功才回填仓库根缓存：限流或错误响应写进 .cache 会被下次构建当成有效清单。 -->
     <Copy SourceFiles="$(_ObsDepsManifestPath)"
@@ -127,21 +184,13 @@
           Condition=" '@(ObsDepsAsset)' != '' AND !Exists('$(_ObsDepsCachedManifest)') " />
   </Target>
 
-  <!-- 选出本平台的归档，整理下载地址与 digest，校验本地副本并交出 ObsDepsQt6Asset。
-       命中缓存时清单根本没解析，Url 与 OnlineHash 为空，这里也就只做路径与解压位。 -->
+  <!-- 选出本平台的归档，整理下载地址与摘要校验信息，校验本地副本并交出 ObsDepsQt6Asset。
+       命中缓存时清单根本没解析，Url/Algorithm/OnlineHash 为空，这里也就只做路径与解压位。 -->
   <Target Name="_PreEnsureObsDepsQt6" DependsOnTargets="_PreEnsureObsDeps;_ParseObsDepsManifest">
     <ItemGroup>
       <_ObsDepsQt6AssetInfo Include="@(ObsDepsAsset)"
                             Condition=" '%(ObsDepsAsset.Identity)' == '$(_ObsDepsQt6ArchiveName)' " />
     </ItemGroup>
-
-    <PropertyGroup>
-      <_ObsDepsQt6Digest>@(_ObsDepsQt6AssetInfo->'%(Digest)')</_ObsDepsQt6Digest>
-      <_ObsDepsQt6Url>@(_ObsDepsQt6AssetInfo->'%(Url)')</_ObsDepsQt6Url>
-
-      <_ObsDepsQt6HashAlgorithm Condition=" '$(_ObsDepsQt6Digest)' != '' ">$([System.String]::new('$(_ObsDepsQt6Digest)').Split(':')[0])</_ObsDepsQt6HashAlgorithm>
-      <_ObsDepsQt6OnlineHash Condition=" '$(_ObsDepsQt6Digest)' != '' ">$([System.String]::new('$(_ObsDepsQt6Digest)').Split(':')[1])</_ObsDepsQt6OnlineHash>
-    </PropertyGroup>
 
     <Error Condition=" '$(_ObsDepsQt6ArchiveReady)' != 'true' AND '@(_ObsDepsQt6AssetInfo)' == '' "
            Text="在 obs-deps Release $(ObsDepsVersion) 的清单里找不到资产 $(_ObsDepsQt6ArchiveName)。" />
@@ -149,9 +198,9 @@
     <ItemGroup>
       <_ObsDepsQt6Asset Include="$(_ObsDepsQt6LocalArchive)"
                         TargetDir="$(_ObsDepsQt6SdkRoot)"
-                        Url="$(_ObsDepsQt6Url)"
-                        Algorithm="$(_ObsDepsQt6HashAlgorithm)"
-                        OnlineHash="$(_ObsDepsQt6OnlineHash)" />
+                        Url="@(_ObsDepsQt6AssetInfo->'%(Url)')"
+                        Algorithm="@(_ObsDepsQt6AssetInfo->'%(Algorithm)')"
+                        OnlineHash="@(_ObsDepsQt6AssetInfo->'%(OnlineHash)')" />
     </ItemGroup>
 
     <GetFileHash Files="@(_ObsDepsQt6Asset)" Algorithm="%(Algorithm)" Condition=" Exists('%(Identity)') ">
