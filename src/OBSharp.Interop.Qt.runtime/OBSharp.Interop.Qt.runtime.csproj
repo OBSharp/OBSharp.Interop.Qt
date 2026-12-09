@@ -1,45 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!--
-      本项目就是绑定程序集：C# 绑定由生成器产出（build/GenerateQtBindings.targets），
-      与项目根下的两个自定义封送器一起编译进 lib/net11.0/OBSharp.Interop.Qt.dll；
-      原生库由同目录的 CMakeLists.txt 构建（build/BuildQtNative.targets），
-      打包时从 obj 直接按 runtimes/<rid>/native/ 取，不在源码目录留产物。
-      元包 OBSharp.Interop.Qt 的 runtime.json 按 RID 指向本包。
-    -->
     <RootNamespace>OBSharp.Interop.Qt</RootNamespace>
     <AssemblyName>OBSharp.Interop.Qt</AssemblyName>
     <PackageId>OBSharp.Interop.Qt.runtime.$(RuntimeIdentifier)</PackageId>
     <Description>OBSharp.Interop.Qt 的托管绑定程序集与原生库（按 RID 分发）。</Description>
 
-    <!--
-      原生共享库的产物名与 LibraryImport 的库名由生成器的 native-name 选项一并决定
-      （见 build/GenerateQtBindings.targets 的 QtNativeName）。
-      LibraryImport 用的库名决定着加载哪个文件，与打包位置无关；把该库名映射到包内
-      runtimes/<rid>/native/ 下产物的包级 runtime.json 由元包生成，不在本包里写。
-    -->
     <QtNativeLibraryName>obsharp-qt-shim</QtNativeLibraryName>
 
-    <!-- 生成的绑定使用 LibraryImport + 自定义封送器，运行时不做封送推断。 -->
+    <PublishReadyToRun>true</PublishReadyToRun>
     <DisableRuntimeMarshalling>true</DisableRuntimeMarshalling>
-
-    <!--
-      生成代码里故意存在的大批量重复成员（每个重载都映射到同名属性/方法）会产生这些诊断；
-      它们不是绑定缺陷，屏蔽即可，其余警告保持可见。
-    -->
     <NoWarn>$(NoWarn);NU5128;CS0102;CS0114;CS0465;CS0108;CS1591</NoWarn>
-
-    <!-- 2 000+ 个生成文件逐个跑分析器没有收益且极慢，编译口径与生成器保持一致。 -->
     <EnableNETAnalyzers>false</EnableNETAnalyzers>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
-  <!--
-    Qt 绑定的 msbuild 集成：绑定生成与原生 shim 编译（产物都在 obj 里，打包时直接取）。
-    细节见 build/OBSharp.Interop.Qt.targets。
-    关掉原生部分：-p:QtBuildNative=false（只改托管代码时用，原生库沿用上一次的产物）。
-  -->
   <Import Project="build\OBSharp.Interop.Qt.targets" />
 
 </Project>
