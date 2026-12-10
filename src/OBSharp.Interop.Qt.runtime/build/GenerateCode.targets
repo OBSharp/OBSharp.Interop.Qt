@@ -168,6 +168,7 @@
          Exec 的 ConsoleToMSBuild 取不到 stdout。 -->
     <PropertyGroup Condition=" $([MSBuild]::IsOSPlatform('Linux')) ">
       <_GenCodeClangResourceFile>$(_GenCodeRoot)clang-resource-dir.txt</_GenCodeClangResourceFile>
+      <_GenCodeClangResourceDir Condition=" '$(QtClangResourceDir)' != '' ">$(QtClangResourceDir)</_GenCodeClangResourceDir>
     </PropertyGroup>
 
     <PropertyGroup Condition=" $([MSBuild]::IsOSPlatform('OSX')) ">
@@ -175,7 +176,7 @@
       <_GenCodeMacClangResourceFile>$(_GenCodeRoot)macos-clang-resource-dir.txt</_GenCodeMacClangResourceFile>
     </PropertyGroup>
 
-    <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) "
+    <Exec Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(QtClangResourceDir)' == '' "
           Command="clang -print-resource-dir &gt; &quot;$(_GenCodeClangResourceFile)&quot; 2&gt;&amp;1"
           ConsoleToMSBuild="true"
           IgnoreExitCode="true"
@@ -209,7 +210,7 @@
     </Exec>
 
     <PropertyGroup>
-      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)').Trim())</_GenCodeClangResourceDir>
+      <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(_GenCodeClangResourceDir)' == '' AND Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)').Trim())</_GenCodeClangResourceDir>
       <_GenCodeClangResourceDir Condition=" $([MSBuild]::IsOSPlatform('Linux')) AND '$(_GenCodeClangResourceDir)' == '' AND '@(_GenCodeClangResourceOutput)' != '' AND '$(_GenCodeClangResourceExitCode)' == '0' ">$([System.String]::Copy('@(_GenCodeClangResourceOutput)').Trim())</_GenCodeClangResourceDir>
       <_GenCodeClangResourceFileContent Condition=" Exists('$(_GenCodeClangResourceFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeClangResourceFile)'))</_GenCodeClangResourceFileContent>
       <_GenCodeMacSdkPath Condition=" $([MSBuild]::IsOSPlatform('OSX')) AND Exists('$(_GenCodeMacSdkFile)') ">$([System.IO.File]::ReadAllText('$(_GenCodeMacSdkFile)').Trim())</_GenCodeMacSdkPath>

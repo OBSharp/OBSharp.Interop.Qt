@@ -165,6 +165,7 @@ jobs:
           if (-not (Test-Path (Join-Path $ClangResourceDir 'include'))) {
             throw ("clang 内建头仍缺失：" + $ClangResourceDir)
           }
+          "QtClangResourceDir=$ClangResourceDir" >> $env:GITHUB_ENV
 
       - name: 配置 .Net 环境
         uses: actions/setup-dotnet@v6
@@ -198,17 +199,37 @@ jobs:
       - name: 还原
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: dotnet restore ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }}
+        run: |
+          dotnet restore ./src/OBSharp.Interop.Qt.runtime/ `
+            --graph `
+            --artifacts-path artifacts `
+            --runtime ${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier${{ matrix.rid }}
 
       - name: 构建
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: dotnet build ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore
+        run: |
+          dotnet build ./src/OBSharp.Interop.Qt.runtime/ `
+            --graph `
+            --artifacts-path artifacts `
+            --runtime ${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier${{ matrix.rid }} `
+            --configuration Release `
+            --no-restore
 
       - name: 发布
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: dotnet publish ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build
+        run: |
+          dotnet publish ./src/OBSharp.Interop.Qt.runtime/ `
+            --graph `
+            --artifacts-path artifacts `
+            --runtime ${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier${{ matrix.rid }} `
+            --configuration Release `
+            --no-restore `
+            --no-build
 
       - name: 上传程序集产物
         uses: actions/upload-artifact@v7
@@ -221,7 +242,17 @@ jobs:
       - name: 打包
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: dotnet pack ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build --include-symbols --include-source
+        run: |
+          dotnet pack ./src/OBSharp.Interop.Qt.runtime/ `
+            --graph `
+            --artifacts-path artifacts `
+            --runtime ${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier${{ matrix.rid }} `
+            --configuration Release `
+            --no-restore `
+            --no-build `
+            --include-symbols `
+            --include-source
 
       - name: 收集 NuGet 包
         uses: actions/upload-artifact@v7
