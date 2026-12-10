@@ -182,14 +182,25 @@ jobs:
       - name: 还原
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: dotnet restore --graph --artifacts-path artifacts --runtime ${{ matrix.rid }}
+        run: dotnet restore ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }}
 
       - name: 构建
-        # 构建阶段同样会跑 RestoreObsDeps（还原用 Debug、构建用 Release，中间目录不同），
-        # 带上 token 才不会撞上 GitHub API 的匿名限流。
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: dotnet build --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore
+        run: dotnet build ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore
+
+      - name: 发布
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: dotnet publish ./src/OBSharp.Interop.Qt.runtime/ --graph --artifacts-path artifacts --runtime ${{ matrix.rid }} --configuration Release --no-restore --no-build
+
+      - name: 上传程序集产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-assembly-${{ matrix.rid }}
+          path: artifacts/publish/OBSharp.Interop.Qt.runtime/release_${{ matrix.rid }}/*
+          if-no-files-found: error
+          retention-days: 3
 
       - name: 打包
         env:
@@ -230,14 +241,35 @@ jobs:
           name: version-files
           path: .
 
+      - name: 下载引用程序集
+        uses: actions/download-artifact@v8
+        with:
+          pattern: runtime-assembly-*
+          path: artifacts/reference
+
       - name: 下载构建产物
         uses: actions/download-artifact@v8
         with:
-          # download-artifact v8 的 name 不支持通配符，多产物必须用 pattern。
-          # merge-multiple 让各 RID 的包摊平到同一目录，供后续校验和与打包使用。
           pattern: nuget-packages-*
           merge-multiple: true
           path: artifacts/package/release/
+
+      - name: 还原 .Net 工具
+        run: dotnet tool restore
+
+      - name: 生成共同引用程序集
+        run: |
+          dotnet tool run OBSharp.Interop.CommonRefAsmGenerator -- `
+            --input artifacts/reference/runtime-assembly-win-x64/OBSharp.Interop.Qt.dll `
+            --input artifacts/reference/runtime-assembly-win-arm64/OBSharp.Interop.Qt.dll `
+            --input artifacts/reference/runtime-assembly-linux-x64/OBSharp.Interop.Qt.dll `
+            --input artifacts/reference/runtime-assembly-linux-arm64/OBSharp.Interop.Qt.dll `
+            --input artifacts/reference/runtime-assembly-osx-x64/OBSharp.Interop.Qt.dll `
+            --input artifacts/reference/runtime-assembly-osx-arm64/OBSharp.Interop.Qt.dll `
+            --output artifacts/reference/OBSharp.Interop.Qt.dll
+          if ($LASTEXITCODE -ne 0) {
+            throw "生成共同引用程序集失败，退出码 $LASTEXITCODE。"
+          }
 
       - name: 生成元包
         run: dotnet pack ./src/OBSharp.Interop.Qt/ --graph --artifacts-path artifacts --configuration Release

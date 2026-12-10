@@ -8,6 +8,13 @@
         "OBSharp.Interop.NativeBindGenerator"
       ],
       "rollForward": false
+    },
+    "obsharp.interop.commonrefasmgenerator": {
+      "version": "0.0.1-alpha.1",
+      "commands": [
+        "OBSharp.Interop.CommonRefAsmGenerator"
+      ],
+      "rollForward": false
     }
   }
 }

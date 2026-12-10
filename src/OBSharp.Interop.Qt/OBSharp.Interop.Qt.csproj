@@ -9,6 +9,16 @@
     <NoWarn>$(NoWarn);NU5128</NoWarn>
   </PropertyGroup>
 
+  <Target Name="IncludeCommonReferenceAssemblyInPackage"
+          BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <None Include="$(QtRepositoryRoot)artifacts\reference\OBSharp.Interop.Qt.dll"
+            Pack="true"
+            PackagePath="ref/$(TargetFramework)/"
+            Condition="Exists('$(QtRepositoryRoot)artifacts\reference\OBSharp.Interop.Qt.dll')" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <SupportedRuntimeIdentifier Include="win-x64" />
     <SupportedRuntimeIdentifier Include="win-arm64" />
