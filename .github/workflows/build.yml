@@ -204,7 +204,7 @@ jobs:
             --graph `
             --artifacts-path artifacts `
             --runtime ${{ matrix.rid }} `
-            --property:QtRuntimeIdentifier${{ matrix.rid }}
+            --property:QtRuntimeIdentifier=${{ matrix.rid }}
 
       - name: 构建
         env:
@@ -214,7 +214,7 @@ jobs:
             --graph `
             --artifacts-path artifacts `
             --runtime ${{ matrix.rid }} `
-            --property:QtRuntimeIdentifier${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier=${{ matrix.rid }} `
             --configuration Release `
             --no-restore
 
@@ -226,7 +226,7 @@ jobs:
             --graph `
             --artifacts-path artifacts `
             --runtime ${{ matrix.rid }} `
-            --property:QtRuntimeIdentifier${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier=${{ matrix.rid }} `
             --configuration Release `
             --no-restore `
             --no-build
@@ -247,7 +247,7 @@ jobs:
             --graph `
             --artifacts-path artifacts `
             --runtime ${{ matrix.rid }} `
-            --property:QtRuntimeIdentifier${{ matrix.rid }} `
+            --property:QtRuntimeIdentifier=${{ matrix.rid }} `
             --configuration Release `
             --no-restore `
             --no-build `
