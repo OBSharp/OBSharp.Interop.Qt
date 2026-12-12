@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
-
 namespace OBSharp.Interop.Qt;
 
 /// <summary>
