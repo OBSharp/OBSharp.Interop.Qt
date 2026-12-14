@@ -299,6 +299,7 @@
       <_GenCodeRspLine Include="--managed-method-output &quot;$(_GenCodeManagedMethodDirectory.Replace('\', '/'))&quot;" />
       <_GenCodeRspLine Include="--constant-output &quot;$(_GenCodeConstantDirectory.Replace('\', '/'))&quot;" />
       <_GenCodeRspLine Include="--return-string-marshaller &quot;$(QtReturnStringMarshaller)&quot;" />
+      <_GenCodeRspLine Include="--return-utf16-string-marshaller &quot;OBSharp.Interop.Qt.NoFreeUTF16StringMarshaller&quot;" />
       <_GenCodeRspLine Include="--safe-handle-base-type &quot;$(QtSafeHandleName)&quot;" />
       <_GenCodeRspLine Include="--exclude-system-headers" />
       <_GenCodeRspLine Include="@(_GenCodeHeader->'--header &quot;%(FullPath)&quot;')" />
